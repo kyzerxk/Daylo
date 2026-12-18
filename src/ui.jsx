@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useStore, toggleTask, toggleHabit, isOverdue, countdown, subtasksOf, habitStreak, updateItem, getState } from './store.js';
 import { relDay, todayYmd, ymd, addDays, parseYmd, fmt, cap, startOfWeek, startOfMonth, pad, diffDays } from './dates.js';
 import { nav } from './nav.js';
+import IOS from './icons-ios.js';
 
 // ---------------- Icônes ----------------
 const P = {
@@ -57,9 +58,16 @@ const P = {
   grip: <><circle cx="9" cy="6" r="1.2" fill="currentColor" /><circle cx="15" cy="6" r="1.2" fill="currentColor" /><circle cx="9" cy="12" r="1.2" fill="currentColor" /><circle cx="15" cy="12" r="1.2" fill="currentColor" /><circle cx="9" cy="18" r="1.2" fill="currentColor" /><circle cx="15" cy="18" r="1.2" fill="currentColor" /></>,
 };
 export function Icon({ name, size = 16, stroke = 1.7, className = '', style }) {
+  const ios = IOS[name];
+  if (ios) return <svg className={`ic ${className}`} style={style} width={size} height={size} viewBox="0 0 56 56" fill="currentColor" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ios }} />;
   return (
     <svg className={`ic ${className}`} style={style} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{P[name] || P.note}</svg>
   );
+}
+
+/** Tuile colorée façon Réglages iOS (glyphe blanc sur carré arrondi). */
+export function Tile({ icon, color, size = 22 }) {
+  return <span className="tile" style={{ '--tile': color, width: size, height: size }}><Icon name={IOS[icon + '_fill'] ? icon + '_fill' : icon} size={Math.round(size * 0.62)} /></span>;
 }
 
 export const PRIORITY = [

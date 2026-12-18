@@ -118,9 +118,9 @@ ipcMain.handle('app:setPrefs', (_e, next) => {
   if ('hotkey' in next) registerHotkey();
   return { ...prefs };
 });
-ipcMain.handle('app:setTheme', (_e, dark) => {
+ipcMain.handle('app:setTheme', (_e, dark, glass) => {
   if (win && process.platform === 'win32') {
-    try { win.setTitleBarOverlay(dark ? { color: '#151517', symbolColor: '#e8e8ea' } : { color: '#ecebe8', symbolColor: '#2a2a2c' }); } catch {}
+    try { win.setTitleBarOverlay(glass ? { color: '#00000000', symbolColor: dark ? '#f2f2f7' : '#1d1d1f' } : dark ? { color: '#151517', symbolColor: '#e8e8ea' } : { color: '#ecebe8', symbolColor: '#2a2a2c' }); } catch {}
   }
 });
 ipcMain.handle('app:notify', (_e, { title, body }) => {

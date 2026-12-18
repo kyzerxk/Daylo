@@ -5,7 +5,7 @@ contextBridge.exposeInMainWorld('daylo', {
   platform: process.platform,
   info: () => ipcRenderer.invoke('app:info'),
   setPrefs: (p) => ipcRenderer.invoke('app:setPrefs', p),
-  setTheme: (dark) => ipcRenderer.invoke('app:setTheme', dark),
+  setTheme: (dark, glass) => ipcRenderer.invoke('app:setTheme', dark, glass),
   notify: (title, body) => ipcRenderer.invoke('app:notify', { title, body }),
   exportData: (json, name) => ipcRenderer.invoke('data:export', { json, name }),
   importData: () => ipcRenderer.invoke('data:import'),

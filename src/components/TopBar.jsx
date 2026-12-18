@@ -10,19 +10,21 @@ export default function TopBar() {
     <header className="topbar">
       <div className="tb-left no-drag">
         <span className="brand"><Logo size={22} /> <span>Daylo</span></span>
-        <button className="icon-btn" title="Barre latérale (Ctrl+\)" onClick={() => setSettings({ sidebarCollapsed: !s.sidebarCollapsed })}><Icon name="sidebar" /></button>
-        <button className="icon-btn" title="Précédent (Alt+←)" disabled={!ui.back.length} onClick={nav.backward}><Icon name="left" /></button>
-        <button className="icon-btn" title="Suivant (Alt+→)" disabled={!ui.fwd.length} onClick={nav.forward}><Icon name="right" /></button>
+        <div className="tb-pill">
+          <button className="icon-btn" title="Barre latérale (Ctrl+\)" onClick={() => setSettings({ sidebarCollapsed: !s.sidebarCollapsed })}><Icon name="sidebar" /></button>
+          <button className="icon-btn" title="Précédent (Alt+←)" disabled={!ui.back.length} onClick={nav.backward}><Icon name="left" /></button>
+          <button className="icon-btn" title="Suivant (Alt+→)" disabled={!ui.fwd.length} onClick={nav.forward}><Icon name="right" /></button>
+        </div>
       </div>
-      <button className="tb-search no-drag" onClick={() => nav.palette(true)}>
+      <button className="tb-search no-drag" data-tour="search" onClick={() => nav.palette(true)}>
         <Icon name="search" size={14} />
         <span>Rechercher ou créer…</span>
         <kbd>Ctrl K</kbd>
       </button>
-      <div className="tb-right no-drag">
-        <button className="icon-btn" title="Nouvel élément (Ctrl+N)" onClick={() => nav.quick({ kind: null, text: '' })}><Icon name="plus" /></button>
+      <div className="tb-right tb-pill no-drag">
+        <button className="icon-btn" data-tour="add" title="Nouvel élément (Ctrl+N)" onClick={() => nav.quick({ kind: null, text: '' })}><Icon name="plus" /></button>
         <button className={`icon-btn ${s.rightRail && ui.rail === 'inbox' && !ui.openId ? 'on' : ''}`} title="Boîte de réception" onClick={() => { setSettings({ rightRail: true }); nav.rail('inbox'); }}><Icon name="inbox" /></button>
-        <button className={`icon-btn ${s.rightRail && ui.rail === 'assistant' && !ui.openId ? 'on' : ''}`} title="Assistant (Ctrl+J)" onClick={() => { setSettings({ rightRail: true }); nav.rail('assistant'); }}><Icon name="sparkle" /></button>
+        <button className={`icon-btn ${s.rightRail && ui.rail === 'assistant' && !ui.openId ? 'on' : ''}`} data-tour="assistant" title="Assistant (Ctrl+J)" onClick={() => { setSettings({ rightRail: true }); nav.rail('assistant'); }}><Icon name="sparkle" /></button>
         <button className="icon-btn" title="Panneau de droite (Ctrl+.)" onClick={() => { if (ui.openId) nav.close(); setSettings({ rightRail: !s.rightRail }); }}><Icon name="rail" /></button>
       </div>
     </header>

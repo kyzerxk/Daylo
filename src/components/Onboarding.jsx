@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { setSettings, loadSample, useStore } from '../store.js';
+import { setSettings, useStore } from '../store.js';
 import { Modal, Segmented } from '../ui.jsx';
 import { Logo } from './TopBar.jsx';
 
@@ -7,8 +7,7 @@ export default function Onboarding() {
   const s = useStore((x) => x.settings);
   const [step, setStep] = useState(0);
   const [name, setName] = useState(s.name || '');
-  const [sample, setSample] = useState(true);
-  const finish = () => { setSettings({ onboarded: true, name: name.trim() }); if (sample) loadSample(); };
+  const finish = () => setSettings({ onboarded: true, tourDone: false, name: name.trim() });
   const steps = [
     <div className="ob-step" key="0">
       <Logo size={64} />
@@ -37,7 +36,7 @@ export default function Onboarding() {
     <div className="ob-step" key="3">
       <h2>Prêt{name ? `, ${name}` : ''} ?</h2>
       <p>Vos données restent sur votre PC. Rien n'est envoyé sur un serveur.</p>
-      <label className="chk big"><input type="checkbox" checked={sample} onChange={(e) => setSample(e.target.checked)} /> Ajouter du contenu d'exemple pour découvrir l'application</label>
+      <p className="muted">Une courte visite guidée va vous montrer l'application avec quelques exemples. Ils seront retirés à la fin : vous démarrerez avec un Daylo vierge.</p>
     </div>,
   ];
   return (
@@ -47,7 +46,7 @@ export default function Onboarding() {
         <div className="ob-dots">{steps.map((_, i) => <span key={i} className={i === step ? 'on' : ''} />)}</div>
         <span className="grow" />
         {step > 0 && <button className="btn ghost" onClick={() => setStep(step - 1)}>Retour</button>}
-        {step < steps.length - 1 ? <button className="btn accent" onClick={() => setStep(step + 1)}>Continuer</button> : <button className="btn accent" onClick={finish}>Commencer</button>}
+        {step < steps.length - 1 ? <button className="btn accent" onClick={() => setStep(step + 1)}>Continuer</button> : <button className="btn accent" onClick={finish}>Lancer la visite</button>}
       </div>
     </Modal>
   );

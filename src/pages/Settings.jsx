@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { useStore, setSettings, exportJSON, exportCSV, importJSON, loadSample, removeSample, resetAll, getState } from '../store.js';
-import { Icon, Segmented, toast } from '../ui.jsx';
+import { Icon, Tile, Segmented, toast } from '../ui.jsx';
 
 const desk = typeof window !== 'undefined' ? window.daylo : null;
 const ACCENTS = ['#e5484d', '#f76b15', '#f5a524', '#46a758', '#12a594', '#0090ff', '#6e56cf', '#d6409f', '#1c1c1e'];
-const SECTIONS = [['general', 'Général', 'settings'], ['appearance', 'Apparence', 'today'], ['calendar', 'Calendrier', 'calendar'], ['notifications', 'Notifications', 'bell'], ['ai', 'Assistant IA', 'sparkle'], ['data', 'Données', 'download'], ['shortcuts', 'Raccourcis', 'grip'], ['about', 'À propos', 'note']];
+const SECTIONS = [['general', 'Général', 'settings', '#8e8e93'], ['appearance', 'Apparence', 'today', '#007aff'], ['calendar', 'Calendrier', 'calendar', '#ff3b30'], ['notifications', 'Notifications', 'bell', '#ff2d55'], ['ai', 'Assistant IA', 'sparkle', '#af52de'], ['data', 'Données', 'download', '#34c759'], ['shortcuts', 'Raccourcis', 'grip', '#ff9500'], ['about', 'À propos', 'note', '#5ac8fa']];
+const WALLPAPERS = [['aurora', 'Aurore'], ['sunset', 'Coucher de soleil'], ['ocean', 'Océan'], ['meadow', 'Prairie'], ['graphite', 'Graphite']];
 
 function Row({ label, hint, children }) {
   return <div className="set-row"><div className="set-label"><div>{label}</div>{hint && <div className="set-hint">{hint}</div>}</div><div className="set-ctl">{children}</div></div>;
@@ -38,7 +39,7 @@ export default function Settings() {
     <div className="page settings">
       <div className="page-head"><h1>Réglages</h1></div>
       <div className="set-layout">
-        <div className="set-nav">{SECTIONS.map(([k, l, i]) => <button key={k} className={sec === k ? 'on' : ''} onClick={() => setSec(k)}><Icon name={i} size={14} /> {l}</button>)}</div>
+        <div className="set-nav">{SECTIONS.map(([k, l, i, c]) => <button key={k} className={sec === k ? 'on' : ''} onClick={() => setSec(k)}><Tile icon={i} color={c} size={20} /> {l}</button>)}</div>
         <div className="set-body">
           {sec === 'general' && <>
             <Row label="Votre prénom" hint="Utilisé dans les salutations"><input className="input" value={s.name} onChange={(e) => setSettings({ name: e.target.value })} placeholder="Prénom" /></Row>
@@ -56,6 +57,8 @@ export default function Settings() {
           </>}
           {sec === 'appearance' && <>
             <Row label="Thème"><Segmented value={s.theme} onChange={(v) => setSettings({ theme: v })} options={[{ value: 'light', label: 'Clair' }, { value: 'dark', label: 'Sombre' }, { value: 'system', label: 'Système' }]} /></Row>
+            <Row label="Effet Liquid Glass" hint="Panneaux translucides et flous au-dessus du fond d'écran"><Toggle value={s.glass !== false} onChange={(v) => setSettings({ glass: v })} /></Row>
+            <Row label="Fond d'écran"><div className="wp-picker">{WALLPAPERS.map(([k, l]) => <button key={k} title={l} className={`wp-thumb wp-${k} ${(s.wallpaper || 'aurora') === k ? 'on' : ''}`} onClick={() => setSettings({ wallpaper: k })} />)}</div></Row>
             <Row label="Couleur d'accent"><div className="swatches">{ACCENTS.map((c) => <button key={c} className={`swatch ${s.accent === c ? 'on' : ''}`} style={{ background: c }} onClick={() => setSettings({ accent: c })} />)}</div></Row>
             <Row label="Panneau de droite visible"><Toggle value={s.rightRail} onChange={(v) => setSettings({ rightRail: v })} /></Row>
             <Row label="Barre latérale repliée"><Toggle value={s.sidebarCollapsed} onChange={(v) => setSettings({ sidebarCollapsed: v })} /></Row>
@@ -95,7 +98,8 @@ export default function Settings() {
             <div className="set-info">Toutes vos données sont stockées localement sur ce PC (aucun serveur). Pensez à exporter une sauvegarde de temps en temps.</div>
             <Row label="Sauvegarde complète" hint="Fichier JSON réimportable"><button className="btn" onClick={() => save(exportJSON(), `daylo-sauvegarde-${new Date().toISOString().slice(0, 10)}.json`, 'application/json')}><Icon name="download" size={13} /> Exporter</button><button className="btn" onClick={doImport}><Icon name="upload" size={13} /> Importer</button></Row>
             <Row label="Exporter en tableur" hint="CSV : notes, tâches et événements"><button className="btn" onClick={() => save('\ufeff' + exportCSV(), 'daylo-export.csv', 'text/csv')}><Icon name="table" size={13} /> Exporter CSV</button></Row>
-            <Row label="Contenu d'exemple" hint="Pour découvrir l'application"><button className="btn" onClick={() => { loadSample(); toast('Exemples ajoutés'); }}>Charger</button><button className="btn" onClick={() => { removeSample(); toast('Exemples retirés'); }}>Retirer</button></Row>
+            <Row label="Visite guidée" hint="Revoir la présentation de l'application (les exemples sont retirés à la fin)"><button className="btn" onClick={() => setSettings({ tourDone: false })}>Revoir</button></Row>
+            <Row label="Contenu d'exemple" hint="Retirer d'éventuels exemples restants"><button className="btn" onClick={() => { removeSample(); toast('Exemples retirés'); }}>Retirer</button></Row>
             <Row label="Réinitialiser" hint="Efface toutes les données locales"><button className="btn danger" onClick={() => { if (confirm('Effacer DÉFINITIVEMENT toutes les données ?') && confirm('Vraiment sûr ? Cette action est irréversible.')) resetAll(); }}>Tout effacer</button></Row>
           </>}
           {sec === 'shortcuts' && (
@@ -107,6 +111,7 @@ export default function Settings() {
           )}
           {sec === 'about' && <>
             <div className="about"><div className="about-logo">☀</div><div><b>Daylo</b> {info?.version ? 'v' + info.version : ''}<div className="muted">Tâches, notes, calendrier et habitudes — en un seul endroit.</div></div></div>
+            <Row label="Icônes" hint="Framework7 Icons — licence MIT © Vladimir Kharlampidi"><span className="muted small">licenses/framework7-icons.txt</span></Row>
             <Row label="Données locales" hint="Stockées dans %APPDATA%\Daylo"><span className="muted small">{Object.keys(getState().items).length} éléments</span></Row>
           </>}
         </div>

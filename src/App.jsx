@@ -8,6 +8,7 @@ import TopBar from './components/TopBar.jsx';
 import RightRail from './components/RightRail.jsx';
 import Palette from './components/Palette.jsx';
 import Onboarding from './components/Onboarding.jsx';
+import Tour from './components/Tour.jsx';
 import Today from './pages/Today.jsx';
 import Upcoming from './pages/Upcoming.jsx';
 import CalendarPage from './pages/Calendar.jsx';
@@ -24,19 +25,19 @@ import Settings from './pages/Settings.jsx';
 const desk = typeof window !== 'undefined' ? window.daylo : null;
 
 function useTheme() {
-  const { theme, accent } = useStore((s) => s.settings);
+  const { theme, accent, glass } = useStore((s) => s.settings);
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
       const dark = theme === 'dark' || (theme === 'system' && mq.matches);
       document.documentElement.dataset.theme = dark ? 'dark' : 'light';
       document.documentElement.style.setProperty('--accent', accent || '#e5484d');
-      desk?.setTheme?.(dark);
+      desk?.setTheme?.(dark, glass !== false);
     };
     apply();
     mq.addEventListener('change', apply);
     return () => mq.removeEventListener('change', apply);
-  }, [theme, accent]);
+  }, [theme, accent, glass]);
 }
 
 function notify(title, body) {
@@ -140,7 +141,7 @@ export default function App() {
   const settings = useStore((s) => s.settings);
   const railVisible = settings.rightRail || !!ui.openId;
   return (
-    <div className={`app ${settings.sidebarCollapsed ? 'sb-collapsed' : ''} ${railVisible ? 'has-rail' : ''} ${desk ? 'desktop' : 'web'} plat-${desk?.platform || 'web'}`}>
+    <div className={`app wp-${settings.wallpaper || 'aurora'} ${settings.glass === false ? 'no-glass' : 'glass-ui'} ${settings.sidebarCollapsed ? 'sb-collapsed' : ''} ${railVisible ? 'has-rail' : ''} ${desk ? 'desktop' : 'web'} plat-${desk?.platform || 'web'}`}>
       <TopBar />
       <div className="body">
         {!settings.sidebarCollapsed && <Sidebar />}
@@ -149,6 +150,7 @@ export default function App() {
       </div>
       {(ui.palette || ui.quick) && <Palette />}
       {!settings.onboarded && <Onboarding />}
+      {settings.onboarded && !settings.tourDone && <Tour />}
       <Toasts />
     </div>
   );

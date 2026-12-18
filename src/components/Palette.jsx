@@ -1,7 +1,7 @@
 // Palette de commandes (Ctrl+K) + ajout rapide (Ctrl+N / Alt+Espace)
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useStore, alive, setSettings, getState, loadSample } from '../store.js';
+import { useStore, alive, setSettings, getState } from '../store.js';
 import { parseQuick, KIND_LABEL } from '../quickadd.js';
 import { createParsed, openItem } from '../actions.js';
 import { nav, useUI } from '../nav.js';
@@ -52,7 +52,7 @@ export default function Palette() {
         { label: 'Thème du système', run: () => setSettings({ theme: 'system' }), icon: 'settings' },
         { label: 'Nouvelle note', run: () => nav.quick({ kind: 'note', text: '' }), icon: 'note' },
         { label: 'Nouvel événement', run: () => nav.quick({ kind: 'event', text: '' }), icon: 'events' },
-        { label: 'Charger le contenu d’exemple', run: () => { loadSample(); toast('Contenu d’exemple ajouté'); }, icon: 'sparkle' },
+        { label: 'Revoir la visite guidée', run: () => setSettings({ tourDone: false }), icon: 'sparkle' },
       ];
       cmds.filter((c) => !nq || norm(c.label).includes(nq)).forEach((c) => out.push({ type: 'cmd', ...c }));
     }

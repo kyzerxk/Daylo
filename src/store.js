@@ -31,6 +31,9 @@ const defaultSettings = {
   aiModel: 'claude-opus-5-5',
   name: '',
   onboarded: false,
+  tourDone: false,
+  wallpaper: 'aurora',
+  glass: true,
   sidebarCollapsed: false,
   rightRail: true,
 };
@@ -273,8 +276,8 @@ export function resetAll() { setState(() => ({ ...emptyState(), settings: { ...g
 // Contenu d'exemple
 export function loadSample() {
   const T = todayYmd(); const d = (n) => ymd(addDays(new Date(), n));
-  const work = { id: uid(), name: 'Travail', color: '#0090ff' }; const perso = { id: uid(), name: 'Personnel', color: '#46a758' };
-  const tWork = { id: uid(), name: 'Travail', color: '#0090ff' }; const tHealth = { id: uid(), name: 'Santé', color: '#46a758' }; const tIdeas = { id: uid(), name: 'Idées', color: '#6e56cf' };
+  const work = { id: uid(), name: 'Travail', color: '#0090ff', sample: true }; const perso = { id: uid(), name: 'Personnel', color: '#46a758', sample: true };
+  const tWork = { id: uid(), name: 'Travail', color: '#0090ff', sample: true }; const tHealth = { id: uid(), name: 'Santé', color: '#46a758', sample: true }; const tIdeas = { id: uid(), name: 'Idées', color: '#6e56cf', sample: true };
   const items = {};
   const put = (kind, data) => { const it = blankItem(kind, { sample: true, ...data }); items[it.id] = it; return it; };
   const b = (type, html, extra = {}) => ({ id: uid(), type, html, ...extra });
@@ -315,6 +318,33 @@ export function loadSample() {
   const h2 = put('habit', { title: 'Lire 20 minutes', startDate: d(-20) });
   const h3 = put('habit', { title: 'Méditer', repeat: { freq: 'weekly', days: [1, 2, 3, 4, 5] }, startDate: d(-20) });
   for (let i = 1; i <= 20; i++) { if (i % 6) h1.completions[d(-i)] = true; if (i % 3) h2.completions[d(-i)] = true; if (i % 2) h3.completions[d(-i)] = true; }
-  setState((s) => ({ ...s, items: { ...s.items, ...items }, folders: [...s.folders, work, perso], tags: [...s.tags, tWork, tHealth, tIdeas] }));
+  setState((s) => ({ ...s, items: { ...s.items, ...items }, folders: [...s.folders, work, perso], tags: [...s.tags, tWork, tHealth, tIdeas] }), false);
 }
-export function removeSample() { setState((s) => ({ ...s, items: Object.fromEntries(Object.entries(s.items).filter(([, v]) => !v.sample)) })); }
+
+export function hasSample(s = state) { return Object.values(s.items).some((v) => v.sample) || s.folders.some((f) => f.sample) || s.tags.some((t) => t.sample); }
+
+/** Retire le contenu d'exemple (éléments, dossiers et tags d'exemple non utilisés par vos propres éléments). */
+function withoutSample(s, legacyNames = false) {
+  const items = Object.fromEntries(Object.entries(s.items).filter(([, v]) => !v.sample));
+  const used = new Set(); const usedF = new Set();
+  Object.values(items).forEach((i) => { (i.tags || []).forEach((t) => used.add(t)); if (i.folderId) usedF.add(i.folderId); });
+  const LEGACY_F = ['Travail', 'Personnel']; const LEGACY_T = ['Travail', 'Santé', 'Idées'];
+  const isSampleF = (f) => f.sample || (legacyNames && LEGACY_F.includes(f.name));
+  const isSampleT = (t) => t.sample || (legacyNames && LEGACY_T.includes(t.name));
+  const folders = s.folders.filter((f) => !isSampleF(f) || usedF.has(f.id));
+  const tags = s.tags.filter((t) => !isSampleT(t) || used.has(t.id));
+  const fIds = new Set(folders.map((f) => f.id)); const tIds = new Set(tags.map((t) => t.id));
+  for (const [id, it] of Object.entries(items)) {
+    const nt = (it.tags || []).filter((t) => tIds.has(t)); const nf = it.folderId && !fIds.has(it.folderId) ? null : it.folderId;
+    if (nt.length !== (it.tags || []).length || nf !== it.folderId) items[id] = { ...it, tags: nt, folderId: nf };
+  }
+  return { ...s, items, folders, tags };
+}
+export function removeSample() { setState((s) => withoutSample(s), false); }
+
+// Migration : les versions précédentes chargeaient l'exemple sans visite guidée → on nettoie une fois.
+if (state.settings.onboarded && !state.settings.tourDone && !state.settings._cleaned) {
+  const hadSample = Object.values(state.items).some((v) => v.sample);
+  state = { ...(hadSample ? withoutSample(state, true) : state), settings: { ...state.settings, _cleaned: true } };
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {}
+}

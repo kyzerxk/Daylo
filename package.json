@@ -1,7 +1,7 @@
 {
   "name": "daylo",
   "productName": "Daylo",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Daylo — votre journée, joliment connectée. Tâches, notes, calendrier et habitudes.",
   "main": "electron/main.cjs",
   "author": "Daylo",

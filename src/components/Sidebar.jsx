@@ -1,17 +1,17 @@
 import React, { useState } from 'react';
 import { useStore, addFolder, addTag, updateItem, trashItem, deleteFolder, deleteTag, updateFolder, updateTag, tasksOf, isOverdue, addView, deleteView, TAG_COLORS } from '../store.js';
-import { Icon, useMenu, dropProps } from '../ui.jsx';
+import { Icon, Tile, useMenu, dropProps } from '../ui.jsx';
 import { nav, useUI } from '../nav.js';
 import { todayYmd, ymd, addDays } from '../dates.js';
 
 const MAIN = [
-  { page: 'today', label: "Aujourd'hui", icon: 'today' },
-  { page: 'upcoming', label: 'À venir', icon: 'upcoming' },
-  { page: 'calendar', label: 'Calendrier', icon: 'calendar' },
-  { page: 'notes', label: 'Notes', icon: 'notes' },
-  { page: 'tasks', label: 'Tâches', icon: 'tasks' },
-  { page: 'events', label: 'Événements', icon: 'events' },
-  { page: 'habits', label: 'Habitudes', icon: 'habits' },
+  { page: 'today', label: "Aujourd'hui", icon: 'today', color: '#ff9500' },
+  { page: 'upcoming', label: 'À venir', icon: 'upcoming', color: '#ff3b30' },
+  { page: 'calendar', label: 'Calendrier', icon: 'calendar', color: '#ff2d55' },
+  { page: 'notes', label: 'Notes', icon: 'notes', color: '#ffcc00' },
+  { page: 'tasks', label: 'Tâches', icon: 'tasks', color: '#007aff' },
+  { page: 'events', label: 'Événements', icon: 'events', color: '#af52de' },
+  { page: 'habits', label: 'Habitudes', icon: 'habits', color: '#34c759' },
 ];
 
 function Group({ title, children, onAdd, defaultOpen = true }) {
@@ -59,11 +59,11 @@ export default function Sidebar() {
   const commitRename = () => { if (!editing) return; if (editing.name.trim()) (editing.kind === 'folder' ? updateFolder : updateTag)(editing.id, { name: editing.name.trim() }); setEditing(null); };
 
   return (
-    <nav className="sidebar">
+    <nav className="sidebar" data-tour="sidebar">
       <div className="sb-scroll">
         {MAIN.map((m) => (
           <button key={m.page} className={`sb-item ${r.page === m.page ? 'active' : ''}`} onClick={() => nav.go({ page: m.page })} {...(['today', 'upcoming'].includes(m.page) ? dropProps(dropOnPage(m.page)) : {})}>
-            <Icon name={m.icon} size={16} className={m.page === 'today' ? 'sun' : ''} />
+            <Tile icon={m.icon} color={m.color} />
             <span className="grow">{m.label}</span>
             {m.page === 'today' && counts.today > 0 && <span className={`sb-count ${counts.overdue ? 'red' : ''}`}>{counts.today}</span>}
           </button>
@@ -113,9 +113,9 @@ export default function Sidebar() {
         </Group>
       </div>
       <div className="sb-bottom">
-        {item({ page: 'analytics' }, 'Statistiques', 'analytics')}
-        {item({ page: 'trash' }, 'Corbeille', 'trash', dropProps((id) => trashItem(id)))}
-        {item({ page: 'settings' }, 'Réglages', 'settings')}
+        {item({ page: 'analytics' }, 'Statistiques', <Tile icon="analytics" color="#5856d6" />)}
+        {item({ page: 'trash' }, 'Corbeille', <Tile icon="trash" color="#8e8e93" />, dropProps((id) => trashItem(id)))}
+        {item({ page: 'settings' }, 'Réglages', <Tile icon="settings" color="#8e8e93" />)}
       </div>
       {menuNode}
     </nav>

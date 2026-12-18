@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useStore, tasksOf, eventsOnDay, getState, setState, uid, undo, isOverdue } from '../store.js';
 import { useUI, nav } from '../nav.js';
-import { Icon, ItemRow, useMenu, Empty } from '../ui.jsx';
+import { Icon, ItemRow, useMenu, Empty, toast } from '../ui.jsx';
 import { todayYmd } from '../dates.js';
-import { createFromText } from '../actions.js';
+import { createFromText, openItem } from '../actions.js';
+import { parseQuick, KIND_LABEL } from '../quickadd.js';
 import ItemDetail from './ItemDetail.jsx';
 import { askClaude, localAnswer } from '../assistant.js';
 
@@ -23,10 +24,26 @@ function Inbox() {
       today: ts.filter((t) => t.due === T),
       events: eventsOnDay(s, T),
       recentNotes: Object.values(s.items).filter((i) => i.kind === 'note' && !i.deletedAt).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 6),
+      added: Object.values(s.items).filter((i) => !i.deletedAt && !i.parentId && !(i.kind === 'task' && i.inbox && !i.due && !i.plan)).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')).slice(0, 6),
     };
   });
+  const [kind, setKind] = useState('auto');
   const titles = { inbox: 'Boîte de réception', agenda: 'Agenda du jour', notes: 'Notes récentes' };
-  const add = () => { if (!text.trim()) return; createFromText(text); setText(''); };
+  const guess = text.trim() ? parseQuick(text).kind : null;
+  const add = () => {
+    if (!text.trim()) return;
+    const it = createFromText(text, {}, kind === 'auto' ? null : kind);
+    setText('');
+    if (it) toast(`${KIND_LABEL[it.kind]} ajouté${it.kind === 'note' || it.kind === 'habit' ? 'e' : ''} : ${it.title || 'Sans titre'}`, { label: 'Ouvrir', onClick: () => openItem(it) });
+  };
+  const KINDS = [
+    { k: 'auto', label: 'Auto', icon: 'sparkle' },
+    { k: 'task', label: 'Tâche', icon: 'tasks' },
+    { k: 'event', label: 'Événement', icon: 'events' },
+    { k: 'note', label: 'Note', icon: 'notes' },
+    { k: 'habit', label: 'Habitude', icon: 'habits' },
+  ];
+  const PH = { auto: 'Ajouter… (« demain 10h réunion », « méditer chaque jour »)', task: 'Nouvelle tâche…', event: 'Nouvel événement… (« vendredi 14h-15h dentiste »)', note: 'Titre de la nouvelle note…', habit: 'Nouvelle habitude… (« lire chaque soir 21h »)' };
   return (
     <div className="rail-inner">
       <div className="rail-head">
@@ -34,15 +51,20 @@ function Inbox() {
         <span className="grow" />
         <button className="icon-btn sm" title="Assistant" onClick={() => nav.rail('assistant')}><Icon name="sparkle" size={14} /></button>
       </div>
-      <div className="rail-add"><Icon name="plus" size={14} /><input placeholder="Nouvelle tâche…" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} /></div>
+      <div className="rail-add-wrap" data-tour="rail-add">
+        <div className="rail-add"><Icon name="plus" size={14} /><input placeholder={PH[kind]} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+          {kind === 'auto' && guess && <span className={`kind-guess k-${guess}`}>{KIND_LABEL[guess]}</span>}
+        </div>
+        <div className="kind-chips">{KINDS.map((o) => <button key={o.k} className={`kind-chip ${kind === o.k ? 'on' : ''}`} onClick={() => setKind(o.k)}><Icon name={o.icon} size={12} />{o.label}</button>)}</div>
+      </div>
       <div className="rail-scroll">
         {scope === 'inbox' && (
           <>
             {data.overdue.length > 0 && <><div className="rail-sec red">En retard</div>{data.overdue.map((t) => <ItemRow key={t.id} item={t} selected={ui.openId === t.id} />)}</>}
             <div className="rail-sec">Boîte de réception</div>
             {data.inbox.length ? data.inbox.map((t) => <ItemRow key={t.id} item={t} selected={ui.openId === t.id} />) : <div className="rail-empty">Rien à trier. Les tâches sans date arrivent ici.</div>}
-            <div className="rail-sec">Récents</div>
-            {data.recentNotes.map((n) => <ItemRow key={n.id} item={n} compact />)}
+            {data.added.length > 0 && <><div className="rail-sec">Ajoutés récemment</div>
+            {data.added.map((n) => <ItemRow key={n.id} item={n} compact selected={ui.openId === n.id} />)}</>}
           </>
         )}
         {scope === 'agenda' && (
