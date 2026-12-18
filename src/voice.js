@@ -10,7 +10,7 @@ export const voiceModel = () => getState().settings.voiceModel || 'small';
  * Écoute le micro jusqu'à ce que l'utilisateur se taise (ou appelle stop()).
  * Retourne { stop, cancel, done: Promise<Float32Array|null> }.
  */
-export function listen({ onLevel, maxMs = 60000, silenceMs = 1800, waitMs = 8000 } = {}) {
+export function listen({ onLevel, onChunk, maxMs = 60000, silenceMs = 1800, waitMs = 8000 } = {}) {
   let ctx, stream, node, src, finished = false, resolveDone;
   const chunks = [];
   const done = new Promise((r) => (resolveDone = r));
@@ -56,6 +56,7 @@ export function listen({ onLevel, maxMs = 60000, silenceMs = 1800, waitMs = 8000
           onLevel?.(Math.min(1, r / 0.1), r > thr);
         }
         chunks.push(d);
+        onChunk?.(d);
         if (rms > thr) { if (!started) started = true; lastVoice = now; }
         // garde ~0,5 s avant la parole
         if (!started && chunks.length > 4) chunks.shift();

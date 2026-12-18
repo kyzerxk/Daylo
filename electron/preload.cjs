@@ -26,6 +26,11 @@ contextBridge.exposeInMainWorld('daylo', {
     remove: (model) => ipcRenderer.invoke('stt:remove', model),
     transcribe: (model, samples) => ipcRenderer.invoke('stt:transcribe', { model, samples }),
     micAccess: () => ipcRenderer.invoke('stt:micAccess'),
+    warm: (model) => ipcRenderer.invoke('stt:warm', model),
+    liveStart: () => ipcRenderer.invoke('stt:liveStart'),
+    liveChunk: (samples) => ipcRenderer.send('stt:liveChunk', samples),
+    liveStop: () => ipcRenderer.send('stt:liveStop'),
+    onLive: (cb) => { const h = (_e, t) => cb(t); ipcRenderer.on('stt:live', h); return () => ipcRenderer.removeListener('stt:live', h); },
     onProgress: (cb) => {
       const h = (_e, st) => cb(st);
       ipcRenderer.on('stt:progress', h);

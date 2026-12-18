@@ -7,11 +7,16 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 
 const MODELS = {
-  small: { label: 'Précis', sizeMb: 375 },
   base: { label: 'Rapide', sizeMb: 160 },
+  small: { label: 'Précis', sizeMb: 375 },
+  turbo: { label: 'Très précis', sizeMb: 1035 },
+  live: { label: 'Texte en direct', sizeMb: 128 }, // reconnaissance en continu (français) pour l'affichage mot à mot
 };
-const filesOf = (m) => [`${m}-encoder.int8.onnx`, `${m}-decoder.int8.onnx`, `${m}-tokens.txt`];
-const dirOf = (m) => path.join(app.getPath('userData'), 'models', `whisper-${m}`);
+const LIVE_REPO = 'sherpa-onnx-streaming-zipformer-fr-2023-04-14';
+const LIVE_FILES = ['encoder-epoch-29-avg-9-with-averaged-model.int8.onnx', 'decoder-epoch-29-avg-9-with-averaged-model.int8.onnx', 'joiner-epoch-29-avg-9-with-averaged-model.int8.onnx', 'tokens.txt'];
+const repoOf = (m) => (m === 'live' ? LIVE_REPO : `sherpa-onnx-whisper-${m}`);
+const filesOf = (m) => (m === 'live' ? LIVE_FILES : [`${m}-encoder.int8.onnx`, `${m}-decoder.int8.onnx`, `${m}-tokens.txt`]);
+const dirOf = (m) => path.join(app.getPath('userData'), 'models', m === 'live' ? 'live-fr' : `whisper-${m}`);
 const isInstalled = (m) => filesOf(m).every((f) => fs.existsSync(path.join(dirOf(m), f)));
 
 let job = null; // téléchargement en cours
@@ -33,7 +38,7 @@ function counter(onBytes) {
 
 // 1) Fichiers individuels (Hugging Face)
 async function fromHuggingFace(model, tmp, progress) {
-  const base = `https://huggingface.co/csukuangfj/sherpa-onnx-whisper-${model}/resolve/main/`;
+  const base = `https://huggingface.co/csukuangfj/${repoOf(model)}/resolve/main/`;
   const files = filesOf(model);
   const responses = [];
   for (const f of files) responses.push(await fetchOk(base + f));
@@ -47,7 +52,7 @@ async function fromHuggingFace(model, tmp, progress) {
 async function fromGitHub(model, tmp, progress) {
   const bz2 = require('unbzip2-stream');
   const tar = require('tar-stream');
-  const res = await fetchOk(`https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-${model}.tar.bz2`);
+  const res = await fetchOk(`https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${repoOf(model)}.tar.bz2`);
   progress.total = Number(res.headers.get('content-length') || 0);
   progress.received = 0;
   const wanted = new Set(filesOf(model));
@@ -94,6 +99,7 @@ async function install(model, onProgress) {
 
 function remove(model) {
   if (worker) { worker.kill(); worker = null; }
+  if (model === 'live') liveDir = null;
   fs.rmSync(dirOf(model), { recursive: true, force: true });
   return status(model);
 }
@@ -104,7 +110,7 @@ function getWorker() {
   if (worker) return worker;
   const { utilityProcess } = require('electron');
   worker = utilityProcess.fork(path.join(__dirname, 'stt-worker.cjs'), [], { serviceName: 'Daylo — voix' });
-  worker.on('message', (m) => { const p = pending.get(m.id); if (!p) return; pending.delete(m.id); m.error ? p.reject(new Error(m.error)) : p.resolve(m.text || ''); });
+  worker.on('message', (m) => { if (m.live !== undefined) { liveSink?.(m.live, m.final); return; } const p = pending.get(m.id); if (!p) return; pending.delete(m.id); m.error ? p.reject(new Error(m.error)) : p.resolve(m.text || ''); });
   worker.on('exit', () => { worker = null; for (const p of pending.values()) p.reject(new Error('La reconnaissance vocale s’est arrêtée.')); pending.clear(); });
   return worker;
 }
@@ -119,4 +125,21 @@ function transcribe(model, samples) {
   });
 }
 
-module.exports = { MODELS, status, install, remove, transcribe };
+/** Pré-charge le modèle (appelé dès qu'on appuie sur le micro) pour gagner du temps. */
+function warm(model) {
+  if (isInstalled(model)) getWorker().postMessage({ cmd: 'warm', dir: dirOf(model), model });
+  if (isInstalled('live')) getWorker().postMessage({ cmd: 'warm-live', dir: dirOf('live') });
+}
+
+// ---------- Texte en direct (reconnaissance en continu) ----------
+let liveSink = null; let liveDir = null;
+function liveStart(sink) {
+  if (!isInstalled('live')) return false;
+  liveSink = sink; liveDir = dirOf('live');
+  getWorker().postMessage({ cmd: 'live-start', dir: liveDir });
+  return true;
+}
+function liveChunk(samples) { if (liveSink && worker) worker.postMessage({ cmd: 'live-chunk', samples }); }
+function liveStop() { if (worker) worker.postMessage({ cmd: 'live-stop' }); liveSink = null; }
+
+module.exports = { MODELS, status, install, remove, transcribe, warm, liveStart, liveChunk, liveStop };

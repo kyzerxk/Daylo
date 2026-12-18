@@ -61,14 +61,15 @@ export function VoiceWave({ bus, height = 28 }) {
 export function LiveText({ text, placeholder }) {
   const prev = useRef([]);
   const words = (text || '').split(/\s+/).filter(Boolean);
+  const norm = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   let stable = 0;
-  while (stable < words.length && stable < prev.current.length && words[stable] === prev.current[stable]) stable++;
+  while (stable < words.length && stable < prev.current.length && norm(words[stable]) === norm(prev.current[stable])) stable++;
   useLayoutEffect(() => { prev.current = words; });
   if (!words.length) return <div className="live-text empty">{placeholder}</div>;
   return (
     <div className="live-text">
       {words.map((w, i) => (
-        <span key={i + ':' + w} className={i >= stable ? 'lw lw-new' : 'lw'} style={i >= stable ? { animationDelay: `${(i - stable) * 55}ms` } : undefined}>{w} </span>
+        <span key={i >= stable ? i + ':' + w : i} className={i >= stable ? 'lw lw-new' : 'lw'} style={i >= stable ? { animationDelay: `${(i - stable) * 55}ms` } : undefined}>{w} </span>
       ))}
     </div>
   );

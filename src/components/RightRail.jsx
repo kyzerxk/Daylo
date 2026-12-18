@@ -109,8 +109,14 @@ function VoiceSetup({ onReady, onCancel }) {
     return off;
   }, []);
   const dl = st?.downloading;
-  const size = st?.models?.[model]?.sizeMb || 375;
-  const go = async () => { setErr(''); const r = await desk.stt.install(model); if (r.ok) onReady(); else setErr(r.error); };
+  const size = (st?.models?.[model]?.sizeMb || 375) + (getState().settings.voiceLive !== false && !st?.models?.live?.installed ? st?.models?.live?.sizeMb || 128 : 0);
+  const go = async () => {
+    setErr('');
+    const r = await desk.stt.install(model);
+    if (!r.ok) { setErr(r.error); return; }
+    if (getState().settings.voiceLive !== false) await desk.stt.install('live').catch(() => {});
+    onReady();
+  };
   const pct = dl && dl.total ? Math.min(100, Math.round((dl.received / dl.total) * 100)) : 0;
   return (
     <div className="voice-setup">
@@ -120,7 +126,7 @@ function VoiceSetup({ onReady, onCancel }) {
       {dl ? (
         <>
           <div className="vs-bar"><span style={{ width: pct + '%' }} /></div>
-          <div className="muted small">{dl.phase === 'archive' ? 'Téléchargement (source de secours)… ' : 'Téléchargement… '}{Math.round(dl.received / 1048576)} / {Math.round(dl.total / 1048576)} Mo</div>
+          <div className="muted small">{dl.model === 'live' ? 'Texte en direct… ' : dl.phase === 'archive' ? 'Téléchargement (source de secours)… ' : 'Téléchargement… '}{Math.round(dl.received / 1048576)} / {Math.round(dl.total / 1048576)} Mo</div>
         </>
       ) : (
         <div className="vs-actions"><button className="btn ghost sm" onClick={onCancel}>Plus tard</button><button className="btn accent sm" onClick={go}>Télécharger</button></div>
@@ -203,24 +209,44 @@ function Assistant() {
     try {
       if (localStt()) {
         setPartial(''); ss.after = 'send';
-        const rec = listen({ onLevel: (l, voiced) => bus.push(l, voiced) });
+        desk.stt.warm?.(voiceModel());
+        // Texte en direct : modèle en continu si installé, sinon Whisper par intervalles
+        const live = getState().settings.voiceLive !== false ? await desk.stt.liveStart?.().catch(() => false) : false;
+        let pend = [], pendLen = 0, lastSend = 0;
+        const offLive = live ? desk.stt.onLive((t) => { if (ss.active && t) setPartial(t); }) : null;
+        const rec = listen({
+          onLevel: (l, voiced) => bus.push(l, voiced),
+          onChunk: live ? (d) => {
+            pend.push(d); pendLen += d.length;
+            const now = performance.now();
+            if (now - lastSend > 120) {
+              const out = new Float32Array(pendLen); let o = 0; for (const c of pend) { out.set(c, o); o += c.length; }
+              desk.stt.liveChunk(out); pend = []; pendLen = 0; lastSend = now;
+            }
+          } : undefined,
+        });
         ss.rec = rec;
-        // Transcription en direct pendant que l'on parle
         let inflight = false;
-        ss.partialTimer = setInterval(async () => {
-          if (inflight || !rec.speaking) return;
-          const snap = rec.snapshot(); if (!snap || snap.length < 12000) return;
-          inflight = true;
-          try { const t = await transcribe(snap); if (ss.active && ss.rec === rec && t) setPartial(t); } catch {}
-          inflight = false;
-        }, 1100);
+        if (!live) {
+          ss.partialTimer = setInterval(async () => {
+            if (inflight || !rec.speaking) return;
+            const snap = rec.snapshot(); if (!snap || snap.length < 12000) return;
+            inflight = true;
+            try { const t = await transcribe(snap); if (ss.active && t && !ss.finalDone) setPartial(t); } catch {}
+            inflight = false;
+          }, 900);
+        }
+        ss.finalDone = false;
         const samples = await rec.done;
         clearInterval(ss.partialTimer); ss.partialTimer = null; ss.rec = null;
+        if (live) { desk.stt.liveStop(); offLive?.(); }
         if (!ss.active) return;
         if (!samples) { endVoice(); return; }
         setVoice('transcribing');
         heard = await transcribe(samples);
-        setPartial(heard);
+        if (heard) heard = heard[0].toUpperCase() + heard.slice(1);
+        ss.finalDone = true;
+        if (heard) { setPartial(heard); await new Promise((r) => setTimeout(r, 700)); }
       } else {
         ss.rec = browserRecognize({ onLevel: setLevel });
         heard = await ss.rec.done; ss.rec = null; setLevel(0);
@@ -252,6 +278,10 @@ function Assistant() {
     if (localStt()) {
       const st = await desk.stt.status(voiceModel());
       if (!st.installed) { setVoice('setup'); return; }
+      if (getState().settings.voiceLive !== false && !st.models?.live?.installed && !st.downloading) {
+        toast('Téléchargement du texte en direct (128 Mo) en arrière-plan…');
+        desk.stt.install('live').then((r) => r.ok && toast('Texte en direct activé ✓'));
+      }
     }
     session.current.active = true;
     voiceTurn();

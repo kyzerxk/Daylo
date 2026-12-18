@@ -118,10 +118,14 @@ function VoiceSettings({ s }) {
   const dl = st?.downloading;
   return <>
     <div className="set-sub">Voix</div>
-    <Row label="Reconnaissance vocale" hint={dl ? `Téléchargement… ${Math.round(dl.received / 1048576)} / ${Math.round(dl.total / 1048576)} Mo` : st?.installed ? '✓ Installée sur ce PC — fonctionne sans Internet' : 'Le modèle se télécharge une seule fois'}>
-      <Segmented value={model} onChange={(v) => setSettings({ voiceModel: v })} options={[{ value: 'small', label: 'Précise (375 Mo)' }, { value: 'base', label: 'Rapide (160 Mo)' }]} />
+    <Row label="Modèle de transcription" hint={dl ? `Téléchargement ${dl.model === 'live' ? 'du texte en direct' : ''}… ${Math.round(dl.received / 1048576)} / ${Math.round(dl.total / 1048576)} Mo` : st?.installed ? '✓ Installé sur ce PC — fonctionne sans Internet' : 'Se télécharge une seule fois'}>
+      <Segmented value={model} onChange={(v) => setSettings({ voiceModel: v })} options={[{ value: 'base', label: 'Rapide · 160 Mo' }, { value: 'small', label: 'Précis · 375 Mo' }, { value: 'turbo', label: 'Très précis · 1 Go' }]} />
       {st && !st.installed && !dl && <button className="btn" onClick={async () => { const r = await desk.stt.install(model); if (!r.ok) toast(r.error); refresh(); }}>Télécharger</button>}
       {st?.installed && <button className="btn ghost danger" onClick={async () => { await desk.stt.remove(model); refresh(); }}>Supprimer</button>}
+    </Row>
+    <Row label="Texte en direct" hint={st?.models?.live?.installed ? '✓ Les mots s’affichent pendant que vous parlez (128 Mo)' : 'Affiche les mots pendant que vous parlez, puis les corrige avec le modèle choisi (128 Mo)'}>
+      <Toggle value={s.voiceLive !== false} onChange={(v) => setSettings({ voiceLive: v })} />
+      {s.voiceLive !== false && st && !st.models?.live?.installed && !dl && <button className="btn" onClick={async () => { const r = await desk.stt.install('live'); if (!r.ok) toast(r.error); refresh(); }}>Télécharger</button>}
     </Row>
     <Row label="Lire les réponses à voix haute"><Toggle value={s.voiceReplies !== false} onChange={(v) => setSettings({ voiceReplies: v })} /></Row>
     <Row label="Conversation continue" hint="Après sa réponse, Lumi vous écoute à nouveau"><Toggle value={s.voiceContinuous !== false} onChange={(v) => setSettings({ voiceContinuous: v })} /></Row>
