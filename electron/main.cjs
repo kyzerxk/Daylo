@@ -1,6 +1,7 @@
 // Daylo — processus principal Electron (Windows)
 const { app, BrowserWindow, ipcMain, Tray, Menu, globalShortcut, nativeImage, shell, dialog, safeStorage, Notification, session, systemPreferences } = require('electron');
 const stt = require('./stt.cjs');
+const claudeCode = require('./claude-code.cjs');
 const path = require('path');
 const fs = require('fs');
 
@@ -184,6 +185,12 @@ ipcMain.handle('ai:send', async (_e, { model, system, messages, tools }) => {
     return { error: String(err && err.message ? err.message : err) };
   }
 });
+
+// ---------- Abonnement Claude via Claude Code ----------
+ipcMain.handle('cc:status', (_e, custom) => claudeCode.status(custom));
+ipcMain.handle('cc:login', (_e, custom) => claudeCode.login(custom));
+ipcMain.handle('cc:install', () => claudeCode.openInstallPage());
+ipcMain.handle('cc:ask', (_e, payload) => claudeCode.ask(payload));
 
 // ---------- Voix (reconnaissance locale) ----------
 ipcMain.handle('stt:status', (_e, model) => stt.status(model || 'small'));

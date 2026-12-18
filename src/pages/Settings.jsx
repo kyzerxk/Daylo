@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useStore, setSettings, exportJSON, exportCSV, importJSON, loadSample, removeSample, resetAll, getState } from '../store.js';
 import { Icon, Tile, Segmented, toast } from '../ui.jsx';
 import { frenchVoices, speak } from '../voice.js';
+import { ccStatus } from '../components/RightRail.jsx';
 
 const desk = typeof window !== 'undefined' ? window.daylo : null;
 const ACCENTS = ['#e5484d', '#f76b15', '#f5a524', '#46a758', '#12a594', '#0090ff', '#6e56cf', '#d6409f', '#1c1c1e'];
@@ -16,6 +17,40 @@ function Toggle({ value, onChange }) { return <button className={`toggle ${value
 async function save(content, name, mime) {
   if (desk?.exportData) { const p = await desk.exportData(content, name); if (p) toast('Exporté : ' + p); return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([content], { type: mime })); a.download = name; a.click();
+}
+
+function ClaudeCodeSettings({ s }) {
+  const [st, setSt] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const refresh = async () => { setBusy(true); setSt(await ccStatus(true)); setBusy(false); };
+  useEffect(() => { refresh(); }, [s.ccPath]);
+  const cmd = 'irm https://claude.ai/install.ps1 | iex';
+  return <>
+    <div className="set-sub">Abonnement Claude</div>
+    <Row label="Claude Code" hint={!st ? 'Recherche…' : st.installed ? `✓ Installé${st.version ? ' (v' + st.version + ')' : ''}` : 'Non trouvé sur ce PC'}>
+      {st && !st.installed && <button className="btn accent" onClick={() => desk.cc.install()}>Installer</button>}
+      <button className="btn" disabled={busy} onClick={refresh}>{busy ? 'Vérification…' : 'Vérifier'}</button>
+    </Row>
+    {st && !st.installed && (
+      <div className="set-info small">Installez Claude Code : ouvrez <b>PowerShell</b> et collez la commande ci-dessous, puis cliquez sur « Vérifier ».
+        <div className="cc-cmd"><code>{cmd}</code><button className="btn sm" onClick={() => { navigator.clipboard.writeText(cmd); toast('Commande copiée'); }}><Icon name="copy" size={12} /> Copier</button></div>
+      </div>
+    )}
+    {st?.installed && (
+      <Row label="Compte Claude" hint={st.loggedIn ? (/api/i.test(st.authMethod || '') ? '✓ Connecté avec une clé API (facturée à l’usage, pas l’abonnement)' : '✓ Connecté avec votre compte Claude') : 'Connectez-vous avec votre compte Claude (Pro, Max…) dans la fenêtre qui s’ouvre, puis cliquez sur « Vérifier ».'}>
+        <button className={`btn ${st.loggedIn ? '' : 'accent'}`} onClick={() => desk.cc.login(s.ccPath || '')}>{st.loggedIn ? 'Changer de compte' : 'Se connecter'}</button>
+      </Row>
+    )}
+    <Row label="Modèle (abonnement)" hint="Sonnet est le plus rapide ; Opus consomme davantage votre quota">
+      <select className="select" value={s.ccModel || 'sonnet'} onChange={(e) => setSettings({ ccModel: e.target.value })}>
+        <option value="sonnet">Sonnet (recommandé)</option>
+        <option value="opus">Opus</option>
+        <option value="haiku">Haiku</option>
+        <option value="">Par défaut de Claude Code</option>
+      </select>
+    </Row>
+    <div className="set-hint pad-x">Daylo lance Claude Code sans le modifier : vous vous connectez par la page officielle d'Anthropic et Daylo ne voit jamais vos identifiants. Les demandes comptent dans les limites de votre abonnement. Utilisez ce mode pour votre usage personnel.</div>
+  </>;
 }
 
 function VoiceSettings({ s }) {
@@ -111,13 +146,23 @@ export default function Settings() {
             <Row label="Tester"><button className="btn" onClick={() => (desk?.notify ? desk.notify('Daylo', 'Les notifications fonctionnent 🎉') : new Notification('Daylo', { body: 'Les notifications fonctionnent 🎉' }))}>Envoyer une notification test</button></Row>
           </>}
           {sec === 'ai' && <>
-            <div className="set-info">Lumi utilise <b>Claude</b> d'Anthropic avec votre propre clé API. Vos données restent sur votre PC ; seules les informations nécessaires à une question (titres, dates) sont envoyées à Anthropic au moment où vous la posez. Sans clé, Lumi répond en mode hors ligne.</div>
+            <div className="set-info">Lumi peut utiliser <b>votre abonnement Claude</b> (Pro, Max…) grâce à <b>Claude Code</b>, l'outil officiel d'Anthropic installé sur votre PC, ou une <b>clé API</b> (facturée à l'usage). Sans l'un ni l'autre, Lumi répond en mode hors ligne.</div>
             {desk ? <>
-              <Row label="Clé API Anthropic" hint={hasKey ? '✓ Clé enregistrée (chiffrée avec Windows DPAPI)' : 'À créer sur console.anthropic.com ▸ API Keys'}>
+              <Row label="Moteur de Lumi">
+                <select className="select" value={s.aiProvider || 'auto'} onChange={(e) => setSettings({ aiProvider: e.target.value })}>
+                  <option value="auto">Automatique</option>
+                  <option value="claude-code">Abonnement Claude (Claude Code)</option>
+                  <option value="api">Clé API Anthropic</option>
+                  <option value="offline">Hors ligne</option>
+                </select>
+              </Row>
+              <ClaudeCodeSettings s={s} />
+              <div className="set-sub">Clé API</div>
+              <Row label="Clé API Anthropic" hint={hasKey ? '✓ Clé enregistrée (chiffrée avec Windows DPAPI)' : 'Facultatif — à créer sur console.anthropic.com ▸ API Keys'}>
                 <input className="input" type="password" placeholder={hasKey ? '••••••••••••' : 'sk-ant-…'} value={key} onChange={(e) => setKey(e.target.value)} />
                 <button className="btn accent" onClick={async () => { await desk.ai.setKey(key.trim()); setHasKey(!!key.trim()); setKey(''); toast(key.trim() ? 'Clé enregistrée' : 'Clé supprimée'); }}>{key.trim() ? 'Enregistrer' : hasKey ? 'Supprimer' : 'Enregistrer'}</button>
               </Row>
-              <Row label="Modèle">
+              <Row label="Modèle (clé API)">
                 <select className="select" value={s.aiModel} onChange={(e) => setSettings({ aiModel: e.target.value })}>
                   <option value="claude-opus-5-5">Claude Opus 5.5 (recommandé)</option>
                   <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (rapide)</option>

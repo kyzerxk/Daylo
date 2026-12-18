@@ -286,3 +286,58 @@ function repeatText(r) {
   const N = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
   return 'chaque ' + d.map((x) => N[x]).join(', ');
 }
+
+// ---------- Lumi via l'abonnement Claude (Claude Code installé sur le PC) ----------
+function snapshot() {
+  const s = getState();
+  const T = todayYmd();
+  const from = ymd(addDays(new Date(), -1)); const to = ymd(addDays(new Date(), 45));
+  const items = alive(s);
+  const L = [];
+  const ev = items.filter((i) => i.kind === 'event' && i.start.slice(0, 10) >= from && i.start.slice(0, 10) <= to).sort((a, b) => a.start.localeCompare(b.start)).slice(0, 80);
+  L.push('ÉVÉNEMENTS (hier → +45 j) :'); ev.forEach((e) => L.push(`- [${e.id}] ${e.start.replace('T', ' ')} → ${e.end.slice(11)}${e.allDay ? ' (journée)' : ''} · ${e.title}`)); if (!ev.length) L.push('- aucun');
+  const tk = items.filter((i) => i.kind === 'task' && !i.done && !i.parentId).slice(0, 80);
+  L.push('TÂCHES OUVERTES :');
+  tk.forEach((t) => { const subs = items.filter((x) => x.parentId === t.id); L.push(`- [${t.id}] ${t.title}${t.due ? ' · ' + (t.plan ? t.plan + ' ' : '') + t.due : t.plan ? ' · ' + t.plan : ''}${t.time ? ' ' + t.time : ''}${isOverdue(t) ? ' (EN RETARD)' : ''}${subs.length ? ` · sous-tâches : ${subs.map((x) => (x.done ? '✓' : '☐') + x.title).join(', ')}` : ''}`); });
+  if (!tk.length) L.push('- aucune');
+  const hb = items.filter((i) => i.kind === 'habit').slice(0, 40);
+  L.push('HABITUDES :'); hb.forEach((h) => L.push(`- [${h.id}] ${h.title} · jours ${(h.repeat?.days || []).join(',')}${h.time ? ' ' + h.time : ''}${h.completions?.[T] ? ' · faite aujourd’hui' : ''}`)); if (!hb.length) L.push('- aucune');
+  const nt = items.filter((i) => i.kind === 'note').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 25);
+  L.push('NOTES :'); nt.forEach((n) => L.push(`- [${n.id}] ${n.title || 'Sans titre'}`)); if (!nt.length) L.push('- aucune');
+  return L.join('\n');
+}
+
+function ccSystem() {
+  return systemPrompt() + `
+Tu ne peux pas appeler d'outils directement : tu réponds avec un objet JSON contenant « reply » (ta réponse) et « actions » (les modifications à appliquer, dans l'ordre). Daylo exécute les actions puis affiche ta réponse.
+- create_event : title, start, end (AAAA-MM-JJTHH:MM ; 1 h par défaut), all_day, location.
+- create_task : title, due, time, priority, subtasks (pour une liste : une seule tâche avec ses éléments en subtasks).
+- create_habit : title, days (0=dimanche … 6=samedi ; tous les jours = [0,1,2,3,4,5,6]), time.
+- create_note : title, markdown, icon.
+- update_item : id + champs à changer (title, due, time, start, end, priority). complete_item / delete_item : id.
+Utilise uniquement les id fournis dans les données. Pour une simple question, « actions » est vide. Dans « reply », annonce ce que tu as fait au passé (« C'est ajouté… »).`;
+}
+
+const ACTION_TOOL = { create_task: 'create_task', create_event: 'create_event', create_habit: 'create_habit', create_note: 'create_note', update_item: 'update_item', complete_item: 'complete_item', delete_item: 'delete_item' };
+
+/** Exécute une demande via Claude Code ; history = derniers échanges { role, text }. */
+export async function askClaudeCode(q, history, onStep) {
+  const s = getState();
+  const convo = history.slice(-12).map((m) => `${m.role === 'user' ? 'Utilisateur' : 'Lumi'} : ${m.text}`).join('\n');
+  const prompt = `DONNÉES ACTUELLES DE DAYLO\n${snapshot()}\n\n${convo ? 'CONVERSATION RÉCENTE\n' + convo + '\n\n' : ''}DEMANDE DE L'UTILISATEUR\n${q}`;
+  const r = await desk.cc.ask({ system: ccSystem(), prompt, model: s.settings.ccModel || 'sonnet', custom: s.settings.ccPath || '' });
+  if (r.error) { const e = new Error(r.error); e.needsLogin = r.needsLogin; throw e; }
+  for (const a of r.actions || []) {
+    const name = ACTION_TOOL[a.type]; if (!name) continue;
+    const input = { ...a }; delete input.type;
+    if (name === 'create_event') {
+      if (!input.start) continue;
+      if (!input.end) { const d = new Date(input.start); d.setMinutes(d.getMinutes() + (s.settings.defaultEventMin || 60)); input.end = `${ymd(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
+    }
+    if (!input.title && name.startsWith('create_')) continue;
+    let out;
+    try { out = runTool(name, input); } catch (e) { out = { error: String(e.message || e) }; }
+    onStep?.({ type: 'tool', name, input, output: out });
+  }
+  return r.reply || 'C’est fait.';
+}
