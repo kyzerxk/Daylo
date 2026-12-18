@@ -199,8 +199,8 @@ ipcMain.handle('stt:install', async (e, model) => {
   catch (err) { return { ok: false, error: String(err?.message || err) }; }
 });
 ipcMain.handle('stt:remove', (_e, model) => stt.remove(model));
-ipcMain.handle('stt:transcribe', (_e, { model, samples }) => {
-  try { return { text: stt.transcribe(model, samples instanceof Float32Array ? samples : new Float32Array(samples)) }; }
+ipcMain.handle('stt:transcribe', async (_e, { model, samples }) => {
+  try { return { text: await stt.transcribe(model, samples instanceof Float32Array ? samples : new Float32Array(samples)) }; }
   catch (err) { return { error: String(err?.message || err) }; }
 });
 ipcMain.handle('stt:micAccess', async () => {

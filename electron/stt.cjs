@@ -14,14 +14,8 @@ const filesOf = (m) => [`${m}-encoder.int8.onnx`, `${m}-decoder.int8.onnx`, `${m
 const dirOf = (m) => path.join(app.getPath('userData'), 'models', `whisper-${m}`);
 const isInstalled = (m) => filesOf(m).every((f) => fs.existsSync(path.join(dirOf(m), f)));
 
-let sherpa = null;
-let recognizers = {};
 let job = null; // téléchargement en cours
 
-function loadSherpa() {
-  if (!sherpa) sherpa = require('sherpa-onnx-node');
-  return sherpa;
-}
 
 function status(model) {
   return { model, installed: isInstalled(model), downloading: job ? { model: job.model, received: job.received, total: job.total, phase: job.phase } : null, models: Object.fromEntries(Object.entries(MODELS).map(([k, v]) => [k, { ...v, installed: isInstalled(k) }])) };
@@ -99,43 +93,30 @@ async function install(model, onProgress) {
 }
 
 function remove(model) {
-  delete recognizers[model];
+  if (worker) { worker.kill(); worker = null; }
   fs.rmSync(dirOf(model), { recursive: true, force: true });
   return status(model);
 }
 
-function recognizer(model) {
-  if (recognizers[model]) return recognizers[model];
-  const s = loadSherpa();
-  const d = dirOf(model);
-  const [enc, dec, tok] = filesOf(model).map((f) => path.join(d, f));
-  recognizers = {
-    [model]: new s.OfflineRecognizer({
-      featConfig: { sampleRate: 16000, featureDim: 80 },
-      modelConfig: {
-        whisper: { encoder: enc, decoder: dec, language: 'fr', task: 'transcribe' },
-        tokens: tok,
-        numThreads: Math.max(2, Math.min(8, require('os').cpus().length - 1)),
-        provider: 'cpu',
-        debug: 0,
-      },
-    }),
-  };
-  return recognizers[model];
+// La transcription tourne dans un processus séparé (utilityProcess) pour ne pas figer l'application.
+let worker = null; let seq = 0; const pending = new Map();
+function getWorker() {
+  if (worker) return worker;
+  const { utilityProcess } = require('electron');
+  worker = utilityProcess.fork(path.join(__dirname, 'stt-worker.cjs'), [], { serviceName: 'Daylo — voix' });
+  worker.on('message', (m) => { const p = pending.get(m.id); if (!p) return; pending.delete(m.id); m.error ? p.reject(new Error(m.error)) : p.resolve(m.text || ''); });
+  worker.on('exit', () => { worker = null; for (const p of pending.values()) p.reject(new Error('La reconnaissance vocale s’est arrêtée.')); pending.clear(); });
+  return worker;
 }
 
 /** samples : Float32Array mono 16 kHz */
-function transcribe(model, samples, language = 'fr') {
-  if (!isInstalled(model)) throw new Error('Modèle vocal non installé');
-  const rec = recognizer(model);
-  const st = rec.createStream();
-  try { st.setOption('max_tokens_per_second', '20'); st.setOption('max_context_tokens', '440'); } catch {}
-  st.acceptWaveform({ sampleRate: 16000, samples });
-  rec.decode(st);
-  const text = (rec.getResult(st).text || '').trim();
-  // Whisper « hallucine » parfois sur du silence
-  if (/^(sous-titr|merci d'avoir regard|\[|\(|♪)/i.test(text)) return '';
-  return text;
+function transcribe(model, samples) {
+  if (!isInstalled(model)) return Promise.reject(new Error('Modèle vocal non installé'));
+  const id = ++seq;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    getWorker().postMessage({ id, dir: dirOf(model), model, samples });
+  });
 }
 
 module.exports = { MODELS, status, install, remove, transcribe };

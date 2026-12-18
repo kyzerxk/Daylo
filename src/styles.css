@@ -883,3 +883,21 @@ body:has(.glass-ui) .modal-back { background: rgba(0, 0, 0, .18); backdrop-filte
 .glass-ui .ag-ctrls .toggle { margin: 0 -4px; }
 .ag-details { padding-left: 58px; }
 @media (max-width: 1300px) { .ag-details { padding-left: 14px; } .ag-kv { grid-template-columns: 110px 1fr; } }
+
+/* ===================== Dictée façon app Claude ===================== */
+.chat-input.voice-mode { padding: 10px 8px 8px 12px; animation: vmIn .22s ease; }
+@keyframes vmIn { from { opacity: .4; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+.live-text { min-height: 38px; max-height: 140px; overflow-y: auto; font-size: 13.5px; line-height: 1.5; color: var(--text); padding: 0 2px 6px; }
+.live-text.empty { color: var(--muted); }
+.lw-new { display: inline; animation: wordIn .45s cubic-bezier(.2, .7, .2, 1) both; }
+@keyframes wordIn { from { opacity: 0; filter: blur(4px); } 60% { opacity: .8; } to { opacity: 1; filter: none; } }
+.vm-row { display: flex; align-items: center; gap: 8px; }
+.voice-wave { flex: 1; min-width: 0; width: 100%; color: var(--text); display: block; }
+.vm-btn { width: 32px; height: 32px; flex-shrink: 0; border-radius: 50%; display: grid; place-items: center; color: var(--text); background: var(--surface-2); transition: transform .1s, background .15s; }
+.vm-btn:hover { background: color-mix(in srgb, var(--text) 14%, transparent); }
+.vm-btn:active { transform: scale(.92); }
+.vm-btn.send { background: var(--text); color: var(--bg-elev); }
+[data-theme='dark'] .vm-btn.send { background: #f2f2f7; color: #1c1c1e; }
+.md .aw { animation: wordIn .5s ease both; }
+.voice-mode.transcribing .live-text { background: linear-gradient(90deg, var(--text) 35%, var(--muted) 50%, var(--text) 65%) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 1.4s linear infinite; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }

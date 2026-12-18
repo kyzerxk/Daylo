@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, tasksOf, eventsOnDay, getState, setState, uid, undo, isOverdue } from '../store.js';
 import { useUI, nav } from '../nav.js';
 import { Icon, ItemRow, useMenu, Empty, toast } from '../ui.jsx';
@@ -8,6 +8,7 @@ import { parseQuick, KIND_LABEL } from '../quickadd.js';
 import ItemDetail from './ItemDetail.jsx';
 import { askClaude, askAgent, localAnswer } from '../assistant.js';
 import { pickEngine, engineLabel, agentCfg } from '../agents.js';
+import { VoiceWave, LiveText, createLevelBus, animateWords } from './VoiceFx.jsx';
 import { listen, transcribe, browserRecognize, localStt, voiceSupported, voiceModel, speak, stopSpeaking } from '../voice.js';
 
 const desk = typeof window !== 'undefined' ? window.daylo : null;
@@ -83,9 +84,10 @@ function Inbox() {
   );
 }
 
-function Md({ text }) {
+function Md({ text, animate }) {
   // Markdown minimal : **gras**, _italique_, listes
-  const html = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|\s)_(.+?)_(?=\s|$)/g, '$1<i>$2</i>').replace(/`(.+?)`/g, '<code>$1</code>').replace(/^[-*]\s/gm, '• ').replace(/\n/g, '<br/>');
+  let html = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|\s)_(.+?)_(?=\s|$)/g, '$1<i>$2</i>').replace(/`(.+?)`/g, '<code>$1</code>').replace(/^[-*]\s/gm, '• ').replace(/\n/g, '<br/>');
+  if (animate) html = animateWords(html);
   return <div className="md" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
@@ -137,6 +139,8 @@ function Assistant() {
   const provider = useStore((x) => x.settings.aiProvider);
   const [voice, setVoice] = useState('off'); // off | setup | listening | transcribing | thinking | speaking
   const [level, setLevel] = useState(0);
+  const [partial, setPartial] = useState('');
+  const bus = useMemo(() => createLevelBus(), []);
   const session = useRef({ active: false, rec: null, stopTalk: null });
   const scroller = useRef(null);
   const msgs = chat?.view || [];
@@ -162,18 +166,18 @@ function Assistant() {
         const id = eng.slice(6);
         const hist = (getState().chats[0]?.view || []).filter((m) => m.role === 'user' || m.role === 'assistant').slice(0, -1);
         reply = await askAgent(id, agentCfg(id), q, hist, (st) => saveChat((c) => ({ view: [...c.view, { role: 'tool', name: st.name, input: st.input }] })));
-        saveChat((c) => ({ view: [...c.view, { role: 'assistant', text: reply }] }));
+        saveChat((c) => ({ view: [...c.view, { role: 'assistant', text: reply, t: Date.now() }] }));
       } else if (eng === 'api') {
         const prior = getState().chats[0]?.api || [];
         const history = [...prior, { role: 'user', content: q }];
         const out = await askClaude(history, (st) => {
           if (st.type === 'text') reply += (reply ? '\n' : '') + st.text;
-          saveChat((c) => ({ view: [...c.view, st.type === 'text' ? { role: 'assistant', text: st.text } : { role: 'tool', name: st.name, input: st.input }] }));
+          saveChat((c) => ({ view: [...c.view, st.type === 'text' ? { role: 'assistant', text: st.text, t: Date.now() } : { role: 'tool', name: st.name, input: st.input }] }));
         });
         saveChat(() => ({ api: trimHistory(out) }));
       } else {
         reply = localAnswer(q);
-        saveChat((c) => ({ view: [...c.view, { role: 'assistant', text: reply }] }));
+        saveChat((c) => ({ view: [...c.view, { role: 'assistant', text: reply, t: Date.now() }] }));
       }
     } catch (e) {
       reply = '';
@@ -188,7 +192,8 @@ function Assistant() {
     const ss = session.current; ss.active = false;
     ss.rec?.cancel(); ss.rec = null;
     ss.stopTalk?.(); ss.stopTalk = null; stopSpeaking();
-    setVoice('off'); setLevel(0);
+    clearInterval(ss.partialTimer); ss.partialTimer = null; ss.after = null;
+    setVoice('off'); setLevel(0); setPartial('');
   };
   const voiceTurn = async () => {
     const ss = session.current;
@@ -197,12 +202,25 @@ function Assistant() {
     let heard = '';
     try {
       if (localStt()) {
-        ss.rec = listen({ onLevel: (l) => setLevel((p) => p * 0.6 + l * 0.4) });
-        const samples = await ss.rec.done; ss.rec = null; setLevel(0);
+        setPartial(''); ss.after = 'send';
+        const rec = listen({ onLevel: (l, voiced) => bus.push(l, voiced) });
+        ss.rec = rec;
+        // Transcription en direct pendant que l'on parle
+        let inflight = false;
+        ss.partialTimer = setInterval(async () => {
+          if (inflight || !rec.speaking) return;
+          const snap = rec.snapshot(); if (!snap || snap.length < 12000) return;
+          inflight = true;
+          try { const t = await transcribe(snap); if (ss.active && ss.rec === rec && t) setPartial(t); } catch {}
+          inflight = false;
+        }, 1100);
+        const samples = await rec.done;
+        clearInterval(ss.partialTimer); ss.partialTimer = null; ss.rec = null;
         if (!ss.active) return;
         if (!samples) { endVoice(); return; }
         setVoice('transcribing');
         heard = await transcribe(samples);
+        setPartial(heard);
       } else {
         ss.rec = browserRecognize({ onLevel: setLevel });
         heard = await ss.rec.done; ss.rec = null; setLevel(0);
@@ -213,6 +231,8 @@ function Assistant() {
     }
     if (!ss.active) return;
     if (!heard) { endVoice(); return; }
+    if (ss.after === 'edit') { endVoice(); setText((t) => (t ? t + ' ' : '') + heard); return; }
+    setPartial('');
     setVoice('thinking');
     const reply = await send(heard, { fromVoice: true });
     if (!ss.active) return;
@@ -226,7 +246,7 @@ function Assistant() {
   const startVoice = async () => {
     if (voice !== 'off') {
       // Pendant l'écoute : un appui termine la phrase ; sinon il arrête la conversation.
-      if (voice === 'listening' && session.current.rec) { session.current.rec.stop(); return; }
+      if (voice === 'listening' && session.current.rec) { session.current.after = 'send'; session.current.rec.stop(); return; }
       endVoice(); return;
     }
     if (localStt()) {
@@ -265,18 +285,29 @@ function Assistant() {
         {msgs.map((m, i) => m.role === 'tool' ? (
           <div key={i} className="msg tool"><Icon name="sparkle" size={11} /> {TOOL_LABEL[m.name] || m.name}{m.input?.title ? ` · ${m.input.title}` : ''}{m.name !== 'list_items' && <button className="link-btn" onClick={undo}>Annuler</button>}</div>
         ) : (
-          <div key={i} className={`msg ${m.role}`}>{m.role === 'assistant' ? <Md text={m.text} /> : <>{m.voice && <Icon name="mic" size={11} className="msg-mic" />}{m.text}</>}</div>
+          <div key={i} className={`msg ${m.role}`}>{m.role === 'assistant' ? <Md text={m.text} animate={m.t && Date.now() - m.t < 4000} /> : <>{m.voice && <Icon name="mic" size={11} className="msg-mic" />}{m.text}</>}</div>
         ))}
         {busy && voice === 'off' && <div className="msg assistant typing"><span /><span /><span /></div>}
         {voice === 'setup' && <VoiceSetup onReady={() => { setVoice('off'); session.current.active = true; voiceTurn(); }} onCancel={() => setVoice('off')} />}
       </div>
-      {voice !== 'off' && voice !== 'setup' && (
+      {(voice === 'thinking' || voice === 'speaking' || (voice === 'listening' && !localStt())) && (
         <div className={`voice-live v-${voice}`} onClick={startVoice}>
           <div className="vl-orb" style={{ '--lvl': level }}><Icon name={voice === 'speaking' ? 'speaker' : 'mic'} size={20} /></div>
           <div className="vl-text"><div className="vl-label">{VLABEL[voice]}</div><div className="muted small">{voice === 'listening' ? 'Parlez, puis faites une pause. Touchez pour terminer.' : 'Touchez pour arrêter la conversation.'}</div></div>
           <button className="icon-btn sm" title="Arrêter" onClick={(e) => { e.stopPropagation(); endVoice(); }}><Icon name="x" size={14} /></button>
         </div>
       )}
+      {(voice === 'listening' || voice === 'transcribing') && localStt() ? (
+        <div className={`chat-input voice-mode ${voice}`}>
+          <LiveText text={partial} placeholder={voice === 'transcribing' ? 'Transcription…' : 'Je vous écoute…'} />
+          <div className="vm-row">
+            <button className="vm-btn" title="Annuler" onClick={endVoice}><Icon name="x" size={14} /></button>
+            <VoiceWave bus={bus} />
+            <button className="vm-btn" title="Arrêter et modifier le texte" onClick={() => { const ss = session.current; ss.after = 'edit'; if (ss.rec) ss.rec.stop(); }}><Icon name="stop" size={11} /></button>
+            <button className="vm-btn send" title="Envoyer" onClick={() => { const ss = session.current; ss.after = 'send'; if (ss.rec) ss.rec.stop(); }}><Icon name="arrow_up" size={14} /></button>
+          </div>
+        </div>
+      ) : (
       <div className="chat-input">
         <textarea rows={2} placeholder="Demandez, planifiez, créez…" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
         <div className="chat-foot">
@@ -290,6 +321,7 @@ function Assistant() {
           <button className="icon-btn accent-btn" disabled={busy || !text.trim()} onClick={() => send()}><Icon name="send" size={14} /></button>
         </div>
       </div>
+      )}
     </div>
   );
 }

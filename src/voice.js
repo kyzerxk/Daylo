@@ -10,22 +10,25 @@ export const voiceModel = () => getState().settings.voiceModel || 'small';
  * Écoute le micro jusqu'à ce que l'utilisateur se taise (ou appelle stop()).
  * Retourne { stop, cancel, done: Promise<Float32Array|null> }.
  */
-export function listen({ onLevel, maxMs = 30000, silenceMs = 1400, waitMs = 8000 } = {}) {
+export function listen({ onLevel, maxMs = 60000, silenceMs = 1800, waitMs = 8000 } = {}) {
   let ctx, stream, node, src, finished = false, resolveDone;
   const chunks = [];
   const done = new Promise((r) => (resolveDone = r));
   let started = false, lastVoice = 0, t0 = performance.now(), floor = 0.004, calib = [];
 
+  const concat = () => {
+    const len = chunks.reduce((n, c) => n + c.length, 0);
+    const out = new Float32Array(len); let o = 0;
+    for (const c of chunks) { out.set(c, o); o += c.length; }
+    return out;
+  };
   const finish = (keep) => {
     if (finished) return; finished = true;
     try { node && (node.onaudioprocess = null); src?.disconnect(); node?.disconnect(); } catch {}
     stream?.getTracks().forEach((t) => t.stop());
     ctx?.close().catch(() => {});
     if (!keep || !started) return resolveDone(null);
-    const len = chunks.reduce((n, c) => n + c.length, 0);
-    const out = new Float32Array(len); let o = 0;
-    for (const c of chunks) { out.set(c, o); o += c.length; }
-    resolveDone(out);
+    resolveDone(concat());
   };
 
   (async () => {
@@ -35,7 +38,7 @@ export function listen({ onLevel, maxMs = 30000, silenceMs = 1400, waitMs = 8000
       if (finished) { stream.getTracks().forEach((t) => t.stop()); return; }
       ctx = new AudioContext({ sampleRate: 16000 });
       src = ctx.createMediaStreamSource(stream);
-      node = ctx.createScriptProcessor(2048, 1, 1);
+      node = ctx.createScriptProcessor(1024, 1, 1);
       const mute = ctx.createGain(); mute.gain.value = 0;
       src.connect(node); node.connect(mute); mute.connect(ctx.destination);
       node.onaudioprocess = (e) => {
@@ -46,7 +49,12 @@ export function listen({ onLevel, maxMs = 30000, silenceMs = 1400, waitMs = 8000
         const now = performance.now();
         if (now - t0 < 350) { calib.push(rms); floor = Math.max(0.003, calib.reduce((a, b) => a + b, 0) / calib.length); }
         const thr = Math.max(0.012, floor * 2.6);
-        onLevel?.(Math.min(1, rms / 0.12));
+        // deux niveaux par bloc (≈ 30 par seconde) pour une onde fluide
+        for (let h = 0; h < 2; h++) {
+          let s2 = 0; const a = h * 512; for (let i = a; i < a + 512; i++) s2 += d[i] * d[i];
+          const r = Math.sqrt(s2 / 512);
+          onLevel?.(Math.min(1, r / 0.1), r > thr);
+        }
         chunks.push(d);
         if (rms > thr) { if (!started) started = true; lastVoice = now; }
         // garde ~0,5 s avant la parole
@@ -61,7 +69,7 @@ export function listen({ onLevel, maxMs = 30000, silenceMs = 1400, waitMs = 8000
     }
   })();
 
-  return { stop: () => { started = true; finish(true); }, cancel: () => finish(false), done };
+  return { stop: () => { started = true; finish(true); }, cancel: () => finish(false), done, snapshot: () => (started ? concat() : null), get speaking() { return started; } };
 }
 
 /** Transcrit les échantillons (16 kHz mono) en texte, localement. */
