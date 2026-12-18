@@ -1,7 +1,7 @@
 // Daylo — processus principal Electron (Windows)
 const { app, BrowserWindow, ipcMain, Tray, Menu, globalShortcut, nativeImage, shell, dialog, safeStorage, Notification, session, systemPreferences } = require('electron');
 const stt = require('./stt.cjs');
-const claudeCode = require('./claude-code.cjs');
+const agents = require('./agents.cjs');
 const path = require('path');
 const fs = require('fs');
 
@@ -186,11 +186,11 @@ ipcMain.handle('ai:send', async (_e, { model, system, messages, tools }) => {
   }
 });
 
-// ---------- Abonnement Claude via Claude Code ----------
-ipcMain.handle('cc:status', (_e, custom) => claudeCode.status(custom));
-ipcMain.handle('cc:login', (_e, custom) => claudeCode.login(custom));
-ipcMain.handle('cc:install', () => claudeCode.openInstallPage());
-ipcMain.handle('cc:ask', (_e, payload) => claudeCode.ask(payload));
+// ---------- Agents IA installés (Claude, Codex, Antigravity, OpenCode) ----------
+ipcMain.handle('ag:status', (_e, customs) => agents.status(customs || {}));
+ipcMain.handle('ag:statusOne', (_e, id, custom) => agents.statusOne(id, custom));
+ipcMain.handle('ag:action', (_e, id, kind, opts) => agents.action(id, kind, opts || {}));
+ipcMain.handle('ag:ask', (_e, payload) => agents.ask(payload));
 
 // ---------- Voix (reconnaissance locale) ----------
 ipcMain.handle('stt:status', (_e, model) => stt.status(model || 'small'));

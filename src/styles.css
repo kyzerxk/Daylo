@@ -845,3 +845,41 @@ body:has(.glass-ui) .modal-back { background: rgba(0, 0, 0, .18); backdrop-filte
 .cc-cmd { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .cc-cmd code { flex: 1; padding: 7px 10px; border-radius: 9px; background: var(--surface-2); font-size: 12.5px; user-select: all; }
 .set-hint.pad-x { padding: 8px 2px 4px; line-height: 1.45; }
+
+/* ===================== Agents installés ===================== */
+.ag-head { display: flex; align-items: center; gap: 8px; margin: 18px 0 10px; font-size: 16px; }
+.ag-badge { font-size: 11.5px; font-weight: 600; padding: 2px 9px; border-radius: 20px; background: var(--surface-2); color: var(--text-2); }
+.ag-list { border-radius: 18px; overflow: hidden; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
+.glass-ui .ag-list { background: color-mix(in srgb, var(--bg-elev) 65%, transparent); box-shadow: var(--glass-edge); }
+.ag-row + .ag-row { border-top: 1px solid var(--border); }
+.ag-main { display: flex; align-items: center; gap: 10px; padding: 12px 12px 12px 14px; }
+.ag-logo { flex-shrink: 0; display: grid; place-items: center; border-radius: 10px; background: #1c1c1e; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); }
+.ag-info { flex: 1; min-width: 0; }
+.ag-name { display: flex; align-items: center; gap: 7px; font-weight: 650; font-size: 14.5px; }
+.ag-ver { font-size: 11px; font-weight: 500; color: var(--muted); }
+.ag-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: .6; }
+.ag-dot.ok { background: #34c759; opacity: 1; }
+.ag-dot.warn { background: #ff9500; opacity: 1; }
+.ag-cmd { display: block; margin-top: 2px; font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; }
+.ag-row.missing .ag-name, .ag-row.missing .ag-logo { opacity: .55; }
+.ag-row.off .ag-info { opacity: .6; }
+.segmented.sm { padding: 2px; }
+.segmented.sm button { height: 24px; padding: 0 10px; font-size: 12px; }
+.ag-chev .ic { transition: transform .15s; }
+.ag-chev.open .ic { transform: rotate(90deg); }
+.ag-details { padding: 2px 16px 14px 58px; display: flex; flex-direction: column; gap: 8px; animation: fadein .15s; }
+.ag-kv { display: grid; grid-template-columns: 130px 1fr; align-items: center; gap: 4px 10px; font-size: 13px; }
+.ag-kv > span:first-child { color: var(--muted); }
+.ag-kv .muted.small { grid-column: 2; }
+.ag-kv code { word-break: break-all; color: var(--text-2); }
+.ag-actions { display: flex; gap: 6px; margin-top: 2px; }
+.engine-chip { font-size: 12px; color: var(--muted); padding: 2px 8px; border-radius: 20px; }
+.engine-chip:hover { background: var(--hover); color: var(--text); }
+.ag-main { flex-wrap: wrap; row-gap: 8px; }
+.ag-info { min-width: 150px; }
+.ag-name { white-space: nowrap; overflow: hidden; }
+.ag-ctrls { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.ag-ctrls .toggle { transform: scale(.82); transform-origin: center; }
+.glass-ui .ag-ctrls .toggle { margin: 0 -4px; }
+.ag-details { padding-left: 58px; }
+@media (max-width: 1300px) { .ag-details { padding-left: 14px; } .ag-kv { grid-template-columns: 110px 1fr; } }

@@ -287,7 +287,7 @@ function repeatText(r) {
   return 'chaque ' + d.map((x) => N[x]).join(', ');
 }
 
-// ---------- Lumi via l'abonnement Claude (Claude Code installé sur le PC) ----------
+// ---------- Lumi via un agent installé sur le PC (abonnement de l'utilisateur) ----------
 function snapshot() {
   const s = getState();
   const T = todayYmd();
@@ -320,12 +320,12 @@ Utilise uniquement les id fournis dans les données. Pour une simple question, �
 
 const ACTION_TOOL = { create_task: 'create_task', create_event: 'create_event', create_habit: 'create_habit', create_note: 'create_note', update_item: 'update_item', complete_item: 'complete_item', delete_item: 'delete_item' };
 
-/** Exécute une demande via Claude Code ; history = derniers échanges { role, text }. */
-export async function askClaudeCode(q, history, onStep) {
+/** Exécute une demande via un agent installé (Claude Code, Codex…) ; history = derniers échanges { role, text }. */
+export async function askAgent(agent, cfg, q, history, onStep) {
   const s = getState();
   const convo = history.slice(-12).map((m) => `${m.role === 'user' ? 'Utilisateur' : 'Lumi'} : ${m.text}`).join('\n');
   const prompt = `DONNÉES ACTUELLES DE DAYLO\n${snapshot()}\n\n${convo ? 'CONVERSATION RÉCENTE\n' + convo + '\n\n' : ''}DEMANDE DE L'UTILISATEUR\n${q}`;
-  const r = await desk.cc.ask({ system: ccSystem(), prompt, model: s.settings.ccModel || 'sonnet', custom: s.settings.ccPath || '' });
+  const r = await desk.agents.ask({ agent, system: ccSystem(), prompt, model: cfg.model || '', custom: cfg.path || '' });
   if (r.error) { const e = new Error(r.error); e.needsLogin = r.needsLogin; throw e; }
   for (const a of r.actions || []) {
     const name = ACTION_TOOL[a.type]; if (!name) continue;

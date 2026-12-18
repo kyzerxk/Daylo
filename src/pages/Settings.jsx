@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { useStore, setSettings, exportJSON, exportCSV, importJSON, loadSample, removeSample, resetAll, getState } from '../store.js';
-import { Icon, Tile, Segmented, toast } from '../ui.jsx';
+import { Icon, Tile, Segmented, toast, useMenu } from '../ui.jsx';
+import { useUI } from '../nav.js';
 import { frenchVoices, speak } from '../voice.js';
-import { ccStatus } from '../components/RightRail.jsx';
+import { AGENT_IDS, AGENT_META, agentCfg, setAgentCfg, useAgents, refreshAgents } from '../agents.js';
 
 const desk = typeof window !== 'undefined' ? window.daylo : null;
 const ACCENTS = ['#e5484d', '#f76b15', '#f5a524', '#46a758', '#12a594', '#0090ff', '#6e56cf', '#d6409f', '#1c1c1e'];
-const SECTIONS = [['general', 'Général', 'settings', '#8e8e93'], ['appearance', 'Apparence', 'today', '#007aff'], ['calendar', 'Calendrier', 'calendar', '#ff3b30'], ['notifications', 'Notifications', 'bell', '#ff2d55'], ['ai', 'Assistant IA', 'sparkle', '#af52de'], ['data', 'Données', 'download', '#34c759'], ['shortcuts', 'Raccourcis', 'grip', '#ff9500'], ['about', 'À propos', 'note', '#5ac8fa']];
+const SECTIONS = [['general', 'Général', 'settings', '#8e8e93'], ['appearance', 'Apparence', 'today', '#007aff'], ['calendar', 'Calendrier', 'calendar', '#ff3b30'], ['notifications', 'Notifications', 'bell', '#ff2d55'], ['ai', 'Assistant IA', 'sparkle', '#af52de'], ['agents', 'Agents', 'bubble', '#1c1c1e'], ['data', 'Données', 'download', '#34c759'], ['shortcuts', 'Raccourcis', 'grip', '#ff9500'], ['about', 'À propos', 'note', '#5ac8fa']];
 const WALLPAPERS = [['aurora', 'Aurore'], ['sunset', 'Coucher de soleil'], ['ocean', 'Océan'], ['meadow', 'Prairie'], ['graphite', 'Graphite']];
 
 function Row({ label, hint, children }) {
@@ -19,37 +20,87 @@ async function save(content, name, mime) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([content], { type: mime })); a.download = name; a.click();
 }
 
-function ClaudeCodeSettings({ s }) {
-  const [st, setSt] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const refresh = async () => { setBusy(true); setSt(await ccStatus(true)); setBusy(false); };
-  useEffect(() => { refresh(); }, [s.ccPath]);
-  const cmd = 'irm https://claude.ai/install.ps1 | iex';
-  return <>
-    <div className="set-sub">Abonnement Claude</div>
-    <Row label="Claude Code" hint={!st ? 'Recherche…' : st.installed ? `✓ Installé${st.version ? ' (v' + st.version + ')' : ''}` : 'Non trouvé sur ce PC'}>
-      {st && !st.installed && <button className="btn accent" onClick={() => desk.cc.install()}>Installer</button>}
-      <button className="btn" disabled={busy} onClick={refresh}>{busy ? 'Vérification…' : 'Vérifier'}</button>
-    </Row>
-    {st && !st.installed && (
-      <div className="set-info small">Installez Claude Code : ouvrez <b>PowerShell</b> et collez la commande ci-dessous, puis cliquez sur « Vérifier ».
-        <div className="cc-cmd"><code>{cmd}</code><button className="btn sm" onClick={() => { navigator.clipboard.writeText(cmd); toast('Commande copiée'); }}><Icon name="copy" size={12} /> Copier</button></div>
+function AgentLogo({ id, size = 34 }) {
+  const m = AGENT_META[id];
+  const glyph = {
+    claude: <path d="M12 2.5l1.4 6.3 5.2-3.8-3.8 5.2 6.3 1.4-6.3 1.4 3.8 5.2-5.2-3.8L12 21.5l-1.4-6.3-5.2 3.8 3.8-5.2-6.3-1.4 6.3-1.4L5.4 5l5.2 3.8z" fill="#d97757" />,
+    codex: <g fill="none" stroke="#e8e8ea" strokeWidth="1.6"><path d="M12 3.5l7.4 4.2v8.6L12 20.5l-7.4-4.2V7.7z" /><path d="M8.5 10.2L11 12l-2.5 1.8M12.5 14h3" strokeLinecap="round" strokeLinejoin="round" /></g>,
+    antigravity: <g fill="none" strokeWidth="2.2" strokeLinecap="round"><path d="M5 18c2.5-8 4.5-12 7-12s4.5 4 7 12" stroke="url(#agg)" /><defs><linearGradient id="agg" x1="0" x2="1"><stop offset="0" stopColor="#4285f4" /><stop offset=".5" stopColor="#ea4335" /><stop offset="1" stopColor="#fbbc04" /></linearGradient></defs></g>,
+    opencode: <g fill="none" stroke="#e8e8ea" strokeWidth="1.8"><rect x="5" y="4.5" width="14" height="15" rx="1.5" /><rect x="8.5" y="8.5" width="7" height="7" fill="#e8e8ea" stroke="none" opacity=".35" /></g>,
+  }[id];
+  return <span className="ag-logo" style={{ width: size, height: size }}><svg viewBox="0 0 24 24" width={size * 0.62} height={size * 0.62} aria-hidden="true">{glyph}</svg></span>;
+}
+
+function AgentRow({ id, st }) {
+  useStore((x) => x.settings.agents);
+  const cfg = agentCfg(id);
+  const [open, setOpen] = useState(false);
+  const [openMenu, menuNode] = useMenu();
+  const [cmd, setCmd] = useState(cfg.command);
+  const m = AGENT_META[id];
+  const installed = !!st?.installed;
+  const act = async (kind, extra) => { const r = await desk.agents.action(id, kind, { custom: cfg.path, command: cfg.command, ...(extra || {}) }); if (r && !r.ok && r.error) toast(r.error); };
+  const statusTxt = !st ? 'Recherche…' : !installed ? 'Non installé' : st.loggedIn === false ? 'Non connecté' : st.account || (st.loggedIn ? 'Connecté' : 'Installé');
+  return (
+    <div className={`ag-row ${installed ? '' : 'missing'} ${cfg.enabled ? '' : 'off'}`}>
+      <div className="ag-main">
+        <AgentLogo id={id} />
+        <div className="ag-info">
+          <div className="ag-name">{m.name}{st?.version && <span className="ag-ver">v{st.version}</span>}<span className={`ag-dot ${installed ? (st.loggedIn === false ? 'warn' : 'ok') : ''}`} title={statusTxt} /></div>
+          <code className="ag-cmd">{installed ? cfg.command : st?.install || 'Voir la page officielle'}</code>
+        </div>
+        <div className="ag-ctrls">
+        {installed ? <>
+          <div className="segmented sm"><button className={cfg.mode === 'chat' ? 'on' : ''} onClick={() => setAgentCfg(id, { mode: 'chat' })} title="Répond dans Lumi">Chat</button><button className={cfg.mode === 'cli' ? 'on' : ''} onClick={() => { setAgentCfg(id, { mode: 'cli' }); }} title="S'ouvre dans un terminal">CLI</button></div>
+          {st.loggedIn === false
+            ? <button className="btn sm accent" onClick={() => act('login')}>Se connecter</button>
+            : cfg.mode === 'cli'
+              ? <button className="btn sm" onClick={() => act('open')}><Icon name="expand" size={11} /> Ouvrir</button>
+              : <button className="btn sm" onClick={() => act('update')}>Mettre à jour</button>}
+          <Toggle value={cfg.enabled} onChange={(v) => setAgentCfg(id, { enabled: v })} />
+        </> : <>
+          {st?.install && <button className="btn sm" onClick={() => { navigator.clipboard.writeText(st.install); toast('Commande d’installation copiée — collez-la dans PowerShell'); }}><Icon name="copy" size={12} /> Copier</button>}
+          <button className="btn sm accent" onClick={() => act('page')}>Installer</button>
+        </>}
+        <button className="icon-btn sm" title="Plus" onClick={(e) => openMenu(e, [
+          ...(installed ? [
+            { icon: 'expand', label: 'Ouvrir dans un terminal', onClick: () => act('open') },
+            { icon: 'person', label: st.loggedIn ? 'Changer de compte' : 'Se connecter', onClick: () => act('login') },
+            { icon: 'download', label: 'Mettre à jour', onClick: () => act('update') },
+          ] : []),
+          { icon: 'link', label: 'Page officielle', onClick: () => act('page') },
+          { icon: 'convert', label: 'Utiliser pour Lumi', onClick: () => { setAgentCfg(id, { enabled: true, mode: 'chat' }); setSettings({ aiProvider: 'agent:' + id }); toast(`Lumi utilise maintenant ${m.name}`); } },
+        ])}><Icon name="more" size={14} /></button>
+        <button className={`icon-btn sm ag-chev ${open ? 'open' : ''}`} onClick={() => setOpen(!open)}><Icon name="right" size={13} /></button>
+        </div>
       </div>
-    )}
-    {st?.installed && (
-      <Row label="Compte Claude" hint={st.loggedIn ? (/api/i.test(st.authMethod || '') ? '✓ Connecté avec une clé API (facturée à l’usage, pas l’abonnement)' : '✓ Connecté avec votre compte Claude') : 'Connectez-vous avec votre compte Claude (Pro, Max…) dans la fenêtre qui s’ouvre, puis cliquez sur « Vérifier ».'}>
-        <button className={`btn ${st.loggedIn ? '' : 'accent'}`} onClick={() => desk.cc.login(s.ccPath || '')}>{st.loggedIn ? 'Changer de compte' : 'Se connecter'}</button>
-      </Row>
-    )}
-    <Row label="Modèle (abonnement)" hint="Sonnet est le plus rapide ; Opus consomme davantage votre quota">
-      <select className="select" value={s.ccModel || 'sonnet'} onChange={(e) => setSettings({ ccModel: e.target.value })}>
-        <option value="sonnet">Sonnet (recommandé)</option>
-        <option value="opus">Opus</option>
-        <option value="haiku">Haiku</option>
-        <option value="">Par défaut de Claude Code</option>
-      </select>
-    </Row>
-    <div className="set-hint pad-x">Daylo lance Claude Code sans le modifier : vous vous connectez par la page officielle d'Anthropic et Daylo ne voit jamais vos identifiants. Les demandes comptent dans les limites de votre abonnement. Utilisez ce mode pour votre usage personnel.</div>
+      {open && (
+        <div className="ag-details">
+          <div className="ag-kv"><span>Compte</span><b>{statusTxt}{st?.loggedIn === false ? '' : ''}</b><span className="muted small">{m.sub}</span></div>
+          {installed && <div className="ag-kv"><span>Emplacement</span><code className="small">{st.path}</code></div>}
+          <div className="ag-kv"><span>Commande CLI</span><input className="input" value={cmd} onChange={(e) => setCmd(e.target.value)} onBlur={() => setAgentCfg(id, { command: cmd.trim() || cfg.command })} /></div>
+          <div className="ag-kv"><span>Modèle (Chat)</span>
+            {id === 'claude'
+              ? <select className="select" value={cfg.model} onChange={(e) => setAgentCfg(id, { model: e.target.value })}>{(st?.models || [['sonnet', 'Sonnet (rapide)'], ['opus', 'Opus'], ['haiku', 'Haiku'], ['', 'Par défaut']]).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+              : <input className="input" placeholder="Par défaut" value={cfg.model} onChange={(e) => setAgentCfg(id, { model: e.target.value })} />}
+          </div>
+          <div className="ag-kv"><span>Exécutable</span><input className="input" placeholder="Détection automatique" value={cfg.path} onChange={(e) => setAgentCfg(id, { path: e.target.value })} onBlur={() => refreshAgents()} /></div>
+          {installed && <div className="ag-actions"><button className="btn sm" onClick={() => act('login')}>{st.loggedIn ? 'Changer de compte' : 'Se connecter'}</button><button className="btn sm" onClick={() => act('open')}><Icon name="expand" size={12} /> Ouvrir dans un terminal</button></div>}
+        </div>
+      )}
+      {menuNode}
+    </div>
+  );
+}
+
+function AgentsSection({ s }) {
+  const { agents, busy, refresh } = useAgents();
+  const n = agents ? AGENT_IDS.filter((id) => agents[id]?.installed).length : 0;
+  return <>
+    <div className="set-info">Utilisez les agents IA déjà installés sur votre PC avec <b>votre propre abonnement</b> (Claude Pro/Max, ChatGPT, compte Google…), sans clé API. En mode <b>Chat</b>, l'agent répond dans Lumi et crée vos événements, listes et habitudes ; en mode <b>CLI</b>, il s'ouvre dans un terminal. Daylo lance les outils officiels sans les modifier et ne voit jamais vos identifiants.</div>
+    <div className="ag-head"><b>Installés</b><span className="ag-badge">{agents ? `${n} détecté${n > 1 ? 's' : ''}` : '…'}</span><span className="grow" /><button className="btn ghost sm" disabled={busy} onClick={refresh}><Icon name="repeat" size={12} /> {busy ? 'Recherche…' : 'Actualiser'}</button></div>
+    <div className="ag-list">{AGENT_IDS.map((id) => <AgentRow key={id} id={id} st={agents?.[id]} />)}</div>
+    <div className="set-hint pad-x">Les demandes comptent dans les limites de l'abonnement de chaque outil. Mode prévu pour votre usage personnel.</div>
   </>;
 }
 
@@ -86,7 +137,9 @@ function VoiceSettings({ s }) {
 
 export default function Settings() {
   const s = useStore((x) => x.settings);
-  const [sec, setSec] = useState('general');
+  const ui = useUI();
+  const [sec, setSec] = useState(ui.route.id || 'general');
+  useEffect(() => { if (ui.route.id) setSec(ui.route.id); }, [ui.route.id]);
   const [info, setInfo] = useState(null);
   const [key, setKey] = useState('');
   const [hasKey, setHasKey] = useState(false);
@@ -145,18 +198,18 @@ export default function Settings() {
             <Row label="Notifications" hint="Rappels de tâches, d'événements et d'habitudes (notifications Windows)"><Toggle value={s.notifications} onChange={(v) => setSettings({ notifications: v })} /></Row>
             <Row label="Tester"><button className="btn" onClick={() => (desk?.notify ? desk.notify('Daylo', 'Les notifications fonctionnent 🎉') : new Notification('Daylo', { body: 'Les notifications fonctionnent 🎉' }))}>Envoyer une notification test</button></Row>
           </>}
+          {sec === 'agents' && (desk ? <AgentsSection s={s} /> : <div className="muted">Les agents sont disponibles dans l'application Windows.</div>)}
           {sec === 'ai' && <>
-            <div className="set-info">Lumi peut utiliser <b>votre abonnement Claude</b> (Pro, Max…) grâce à <b>Claude Code</b>, l'outil officiel d'Anthropic installé sur votre PC, ou une <b>clé API</b> (facturée à l'usage). Sans l'un ni l'autre, Lumi répond en mode hors ligne.</div>
+            <div className="set-info">Lumi peut utiliser un <b>agent installé sur votre PC</b> avec votre abonnement (Claude, Codex, Antigravity, OpenCode — voir <button className="link-btn" onClick={() => setSec('agents')}>Agents</button>) ou une <b>clé API</b> Anthropic (facturée à l'usage). Sans l'un ni l'autre, Lumi répond en mode hors ligne.</div>
             {desk ? <>
               <Row label="Moteur de Lumi">
                 <select className="select" value={s.aiProvider || 'auto'} onChange={(e) => setSettings({ aiProvider: e.target.value })}>
                   <option value="auto">Automatique</option>
-                  <option value="claude-code">Abonnement Claude (Claude Code)</option>
+                  {AGENT_IDS.map((id) => <option key={id} value={'agent:' + id}>{AGENT_META[id].name} — {AGENT_META[id].sub}</option>)}
                   <option value="api">Clé API Anthropic</option>
                   <option value="offline">Hors ligne</option>
                 </select>
               </Row>
-              <ClaudeCodeSettings s={s} />
               <div className="set-sub">Clé API</div>
               <Row label="Clé API Anthropic" hint={hasKey ? '✓ Clé enregistrée (chiffrée avec Windows DPAPI)' : 'Facultatif — à créer sur console.anthropic.com ▸ API Keys'}>
                 <input className="input" type="password" placeholder={hasKey ? '••••••••••••' : 'sk-ant-…'} value={key} onChange={(e) => setKey(e.target.value)} />

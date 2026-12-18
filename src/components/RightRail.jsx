@@ -6,7 +6,8 @@ import { todayYmd } from '../dates.js';
 import { createFromText, openItem } from '../actions.js';
 import { parseQuick, KIND_LABEL } from '../quickadd.js';
 import ItemDetail from './ItemDetail.jsx';
-import { askClaude, askClaudeCode, localAnswer } from '../assistant.js';
+import { askClaude, askAgent, localAnswer } from '../assistant.js';
+import { pickEngine, engineLabel, agentCfg } from '../agents.js';
 import { listen, transcribe, browserRecognize, localStt, voiceSupported, voiceModel, speak, stopSpeaking } from '../voice.js';
 
 const desk = typeof window !== 'undefined' ? window.daylo : null;
@@ -96,24 +97,6 @@ function trimHistory(arr) {
   return [];
 }
 
-/** Choisit le moteur de Lumi : clé API, abonnement Claude (Claude Code) ou hors ligne. */
-let ccCache = null;
-export async function ccStatus(force = false) {
-  if (!desk?.cc) return { installed: false };
-  if (!ccCache || force) ccCache = await desk.cc.status(getState().settings.ccPath || '');
-  return ccCache;
-}
-async function pickEngine() {
-  const pref = getState().settings.aiProvider || 'auto';
-  if (pref === 'offline' || !desk) return 'offline';
-  const key = desk.ai ? await desk.ai.hasKey() : false;
-  if (pref === 'api') return key ? 'api' : 'offline';
-  if (pref === 'claude-code') return 'claude-code';
-  if (key) return 'api';
-  const st = await ccStatus();
-  return st.installed && st.loggedIn ? 'claude-code' : 'offline';
-}
-
 function VoiceSetup({ onReady, onCancel }) {
   const model = voiceModel();
   const [st, setSt] = useState(null);
@@ -175,9 +158,10 @@ function Assistant() {
     let reply = '';
     try {
       const eng = await pickEngine(); setEngine(eng);
-      if (eng === 'claude-code') {
+      if (eng.startsWith('agent:')) {
+        const id = eng.slice(6);
         const hist = (getState().chats[0]?.view || []).filter((m) => m.role === 'user' || m.role === 'assistant').slice(0, -1);
-        reply = await askClaudeCode(q, hist, (st) => saveChat((c) => ({ view: [...c.view, { role: 'tool', name: st.name, input: st.input }] })));
+        reply = await askAgent(id, agentCfg(id), q, hist, (st) => saveChat((c) => ({ view: [...c.view, { role: 'tool', name: st.name, input: st.input }] })));
         saveChat((c) => ({ view: [...c.view, { role: 'assistant', text: reply }] }));
       } else if (eng === 'api') {
         const prior = getState().chats[0]?.api || [];
@@ -193,7 +177,6 @@ function Assistant() {
       }
     } catch (e) {
       reply = '';
-      if (e.needsLogin) ccCache = null;
       saveChat((c) => ({ view: [...c.view, { role: 'error', text: String(e.message || e) }] }));
     }
     setBusy(false);
@@ -297,7 +280,7 @@ function Assistant() {
       <div className="chat-input">
         <textarea rows={2} placeholder="Demandez, planifiez, créez…" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
         <div className="chat-foot">
-          <span className="muted small">{engine === 'api' ? getState().settings.aiModel : engine === 'claude-code' ? 'Abonnement Claude' : 'Hors ligne'}</span>
+          <button className="engine-chip" title="Changer de moteur (Réglages ▸ Agents)" onClick={() => nav.go({ page: 'settings', id: 'agents' })}>{engineLabel(engine)}</button>
           <span className="grow" />
           {voiceSupported() && (
             <button className={`icon-btn mic-btn ${voice !== 'off' && voice !== 'setup' ? 'live' : ''}`} title={voice === 'off' ? 'Parler à Lumi' : 'Arrêter'} onClick={startVoice} disabled={busy && voice === 'off'} style={{ '--lvl': level }}>

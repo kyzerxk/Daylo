@@ -14,11 +14,11 @@ contextBridge.exposeInMainWorld('daylo', {
     hasKey: () => ipcRenderer.invoke('ai:hasKey'),
     send: (payload) => ipcRenderer.invoke('ai:send', payload),
   },
-  cc: {
-    status: (custom) => ipcRenderer.invoke('cc:status', custom),
-    login: (custom) => ipcRenderer.invoke('cc:login', custom),
-    install: () => ipcRenderer.invoke('cc:install'),
-    ask: (payload) => ipcRenderer.invoke('cc:ask', payload),
+  agents: {
+    status: (customs) => ipcRenderer.invoke('ag:status', customs),
+    statusOne: (id, custom) => ipcRenderer.invoke('ag:statusOne', id, custom),
+    action: (id, kind, opts) => ipcRenderer.invoke('ag:action', id, kind, opts),
+    ask: (payload) => ipcRenderer.invoke('ag:ask', payload),
   },
   stt: {
     status: (model) => ipcRenderer.invoke('stt:status', model),
