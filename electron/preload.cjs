@@ -1,0 +1,22 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('daylo', {
+  isDesktop: true,
+  platform: process.platform,
+  info: () => ipcRenderer.invoke('app:info'),
+  setPrefs: (p) => ipcRenderer.invoke('app:setPrefs', p),
+  setTheme: (dark) => ipcRenderer.invoke('app:setTheme', dark),
+  notify: (title, body) => ipcRenderer.invoke('app:notify', { title, body }),
+  exportData: (json, name) => ipcRenderer.invoke('data:export', { json, name }),
+  importData: () => ipcRenderer.invoke('data:import'),
+  ai: {
+    setKey: (k) => ipcRenderer.invoke('ai:setKey', k),
+    hasKey: () => ipcRenderer.invoke('ai:hasKey'),
+    send: (payload) => ipcRenderer.invoke('ai:send', payload),
+  },
+  onAction: (cb) => {
+    const h = (_e, a) => cb(a);
+    ipcRenderer.on('app:action', h);
+    return () => ipcRenderer.removeListener('app:action', h);
+  },
+});
