@@ -7,6 +7,7 @@ import { createFromText, openItem } from '../actions.js';
 import { parseQuick, KIND_LABEL } from '../quickadd.js';
 import ItemDetail from './ItemDetail.jsx';
 import { askClaude, localAnswer } from '../assistant.js';
+import { listen, transcribe, browserRecognize, localStt, voiceSupported, voiceModel, speak, stopSpeaking } from '../voice.js';
 
 const desk = typeof window !== 'undefined' ? window.daylo : null;
 
@@ -95,41 +96,135 @@ function trimHistory(arr) {
   return [];
 }
 
+function VoiceSetup({ onReady, onCancel }) {
+  const model = voiceModel();
+  const [st, setSt] = useState(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    desk.stt.status(model).then(setSt);
+    const off = desk.stt.onProgress((x) => setSt(x));
+    return off;
+  }, []);
+  const dl = st?.downloading;
+  const size = st?.models?.[model]?.sizeMb || 375;
+  const go = async () => { setErr(''); const r = await desk.stt.install(model); if (r.ok) onReady(); else setErr(r.error); };
+  const pct = dl && dl.total ? Math.min(100, Math.round((dl.received / dl.total) * 100)) : 0;
+  return (
+    <div className="voice-setup">
+      <div className="vs-icon"><Icon name="mic" size={20} /></div>
+      <div className="vs-title">Activer la voix</div>
+      <div className="vs-sub">Daylo transcrit votre voix directement sur votre PC : rien n'est envoyé sur Internet. Le modèle de reconnaissance ({size} Mo) se télécharge une seule fois.</div>
+      {dl ? (
+        <>
+          <div className="vs-bar"><span style={{ width: pct + '%' }} /></div>
+          <div className="muted small">{dl.phase === 'archive' ? 'Téléchargement (source de secours)… ' : 'Téléchargement… '}{Math.round(dl.received / 1048576)} / {Math.round(dl.total / 1048576)} Mo</div>
+        </>
+      ) : (
+        <div className="vs-actions"><button className="btn ghost sm" onClick={onCancel}>Plus tard</button><button className="btn accent sm" onClick={go}>Télécharger</button></div>
+      )}
+      {err && <div className="msg error">{err}</div>}
+    </div>
+  );
+}
+
 function Assistant() {
   const chat = useStore((s) => s.chats[0]) || null;
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [hasKey, setHasKey] = useState(false);
+  const [voice, setVoice] = useState('off'); // off | setup | listening | transcribing | thinking | speaking
+  const [level, setLevel] = useState(0);
+  const session = useRef({ active: false, rec: null, stopTalk: null });
   const scroller = useRef(null);
   const msgs = chat?.view || [];
-  useEffect(() => { desk?.ai?.hasKey().then(setHasKey); }, []);
-  useEffect(() => { scroller.current?.scrollTo(0, 1e9); }, [msgs.length, busy]);
+  useEffect(() => { desk?.ai?.hasKey().then(setHasKey); return () => endVoice(); }, []);
+  useEffect(() => { scroller.current?.scrollTo(0, 1e9); }, [msgs.length, busy, voice]);
 
   const saveChat = (patch) => setState((s) => {
     const c = s.chats[0] || { id: uid(), view: [], api: [] };
     return { ...s, chats: [{ ...c, ...patch(c) }, ...s.chats.slice(1)] };
   }, false);
 
-  const send = async (q) => {
-    q = (q ?? text).trim(); if (!q || busy) return;
-    setText('');
-    saveChat((c) => ({ view: [...c.view, { role: 'user', text: q }] }));
+  /** Envoie une question ; retourne le texte de la réponse (pour la lecture vocale). */
+  const send = async (q, { fromVoice = false } = {}) => {
+    q = (q ?? text).trim(); if (!q || busy) return '';
+    if (!fromVoice) setText('');
+    saveChat((c) => ({ view: [...c.view, { role: 'user', text: q, voice: fromVoice || undefined }] }));
     setBusy(true);
+    let reply = '';
     try {
       if (desk?.ai && (await desk.ai.hasKey())) {
         const prior = getState().chats[0]?.api || [];
         const history = [...prior, { role: 'user', content: q }];
-        const steps = [];
-        const out = await askClaude(history, (st) => { steps.push(st); saveChat((c) => ({ view: [...c.view, st.type === 'text' ? { role: 'assistant', text: st.text } : { role: 'tool', name: st.name, input: st.input }] })); });
+        const out = await askClaude(history, (st) => {
+          if (st.type === 'text') reply += (reply ? '\n' : '') + st.text;
+          saveChat((c) => ({ view: [...c.view, st.type === 'text' ? { role: 'assistant', text: st.text } : { role: 'tool', name: st.name, input: st.input }] }));
+        });
         saveChat(() => ({ api: trimHistory(out) }));
       } else {
-        const a = localAnswer(q);
-        saveChat((c) => ({ view: [...c.view, { role: 'assistant', text: a }] }));
+        reply = localAnswer(q);
+        saveChat((c) => ({ view: [...c.view, { role: 'assistant', text: reply }] }));
       }
     } catch (e) {
+      reply = '';
       saveChat((c) => ({ view: [...c.view, { role: 'error', text: String(e.message || e) }] }));
     }
     setBusy(false);
+    return reply;
+  };
+
+  // ---------- Conversation vocale ----------
+  const endVoice = () => {
+    const ss = session.current; ss.active = false;
+    ss.rec?.cancel(); ss.rec = null;
+    ss.stopTalk?.(); ss.stopTalk = null; stopSpeaking();
+    setVoice('off'); setLevel(0);
+  };
+  const voiceTurn = async () => {
+    const ss = session.current;
+    if (!ss.active) return;
+    setVoice('listening');
+    let heard = '';
+    try {
+      if (localStt()) {
+        ss.rec = listen({ onLevel: (l) => setLevel((p) => p * 0.6 + l * 0.4) });
+        const samples = await ss.rec.done; ss.rec = null; setLevel(0);
+        if (!ss.active) return;
+        if (!samples) { endVoice(); return; }
+        setVoice('transcribing');
+        heard = await transcribe(samples);
+      } else {
+        ss.rec = browserRecognize({ onLevel: setLevel });
+        heard = await ss.rec.done; ss.rec = null; setLevel(0);
+      }
+    } catch (e) {
+      saveChat((c) => ({ view: [...c.view, { role: 'error', text: String(e.message || e) }] }));
+      endVoice(); return;
+    }
+    if (!ss.active) return;
+    if (!heard) { endVoice(); return; }
+    setVoice('thinking');
+    const reply = await send(heard, { fromVoice: true });
+    if (!ss.active) return;
+    if (reply && getState().settings.voiceReplies !== false) {
+      setVoice('speaking');
+      await new Promise((r) => { ss.stopTalk = speak(reply, { onEnd: r }); });
+      ss.stopTalk = null;
+    }
+    if (ss.active && getState().settings.voiceContinuous !== false) voiceTurn(); else endVoice();
+  };
+  const startVoice = async () => {
+    if (voice !== 'off') {
+      // Pendant l'écoute : un appui termine la phrase ; sinon il arrête la conversation.
+      if (voice === 'listening' && session.current.rec) { session.current.rec.stop(); return; }
+      endVoice(); return;
+    }
+    if (localStt()) {
+      const st = await desk.stt.status(voiceModel());
+      if (!st.installed) { setVoice('setup'); return; }
+    }
+    session.current.active = true;
+    voiceTurn();
   };
 
   useEffect(() => {
@@ -138,34 +233,52 @@ function Assistant() {
     return () => window.removeEventListener('daylo-ask', h);
   });
 
-  const SUGG = ["Qu'est-ce que j'ai au programme aujourd'hui ?", 'Planifie ma semaine', "Qu'est-ce qui est en retard ? Aide-moi à replanifier", 'Crée une note avec une liste de bagages pour un week-end'];
+  const SUGG = ["Qu'est-ce que j'ai au programme aujourd'hui ?", 'Ajoute une habitude : faire 100 pompes tous les jours', 'Fais-moi une liste de courses avec du lait, des œufs et du pain', 'Ajoute dimanche à 15h dentiste'];
+  const VLABEL = { listening: 'Je vous écoute…', transcribing: 'Transcription…', thinking: 'Lumi réfléchit…', speaking: 'Lumi répond…' };
   return (
     <div className="rail-inner">
       <div className="rail-head">
         <span className="rail-title static"><Icon name="sparkle" size={14} /> Lumi</span>
         <span className="grow" />
-        <button className="btn ghost sm" onClick={() => setState((s) => ({ ...s, chats: [] }), false)}>Nouvelle discussion</button>
+        <button className="btn ghost sm" onClick={() => { endVoice(); setState((s) => ({ ...s, chats: [] }), false); }}>Nouvelle discussion</button>
         <button className="icon-btn sm" onClick={() => nav.rail('inbox')} title="Boîte de réception"><Icon name="inbox" size={14} /></button>
       </div>
       <div className="rail-scroll chat" ref={scroller}>
-        {!msgs.length && (
+        {!msgs.length && voice !== 'setup' && (
           <div className="ask-hero">
             <div className="ask-orb"><Icon name="sparkle" size={26} /></div>
             <div className="ask-title">Demandez à Lumi</div>
-            <div className="ask-sub">{hasKey ? 'Votre assistant de planification, connecté à toute votre journée.' : 'Mode hors ligne. Ajoutez une clé API dans les Réglages pour l’IA complète.'}</div>
+            <div className="ask-sub">{hasKey ? 'Votre assistant de planification, connecté à toute votre journée. Écrivez ou appuyez sur le micro pour parler.' : 'Écrivez ou appuyez sur le micro pour parler. Lumi ajoute vos événements, listes et habitudes.'}</div>
             <div className="ask-sugg">{SUGG.map((s) => <button key={s} onClick={() => send(s)}>{s}</button>)}</div>
           </div>
         )}
         {msgs.map((m, i) => m.role === 'tool' ? (
           <div key={i} className="msg tool"><Icon name="sparkle" size={11} /> {TOOL_LABEL[m.name] || m.name}{m.input?.title ? ` · ${m.input.title}` : ''}{m.name !== 'list_items' && <button className="link-btn" onClick={undo}>Annuler</button>}</div>
         ) : (
-          <div key={i} className={`msg ${m.role}`}>{m.role === 'assistant' ? <Md text={m.text} /> : m.text}</div>
+          <div key={i} className={`msg ${m.role}`}>{m.role === 'assistant' ? <Md text={m.text} /> : <>{m.voice && <Icon name="mic" size={11} className="msg-mic" />}{m.text}</>}</div>
         ))}
-        {busy && <div className="msg assistant typing"><span /><span /><span /></div>}
+        {busy && voice === 'off' && <div className="msg assistant typing"><span /><span /><span /></div>}
+        {voice === 'setup' && <VoiceSetup onReady={() => { setVoice('off'); session.current.active = true; voiceTurn(); }} onCancel={() => setVoice('off')} />}
       </div>
+      {voice !== 'off' && voice !== 'setup' && (
+        <div className={`voice-live v-${voice}`} onClick={startVoice}>
+          <div className="vl-orb" style={{ '--lvl': level }}><Icon name={voice === 'speaking' ? 'speaker' : 'mic'} size={20} /></div>
+          <div className="vl-text"><div className="vl-label">{VLABEL[voice]}</div><div className="muted small">{voice === 'listening' ? 'Parlez, puis faites une pause. Touchez pour terminer.' : 'Touchez pour arrêter la conversation.'}</div></div>
+          <button className="icon-btn sm" title="Arrêter" onClick={(e) => { e.stopPropagation(); endVoice(); }}><Icon name="x" size={14} /></button>
+        </div>
+      )}
       <div className="chat-input">
         <textarea rows={2} placeholder="Demandez, planifiez, créez…" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
-        <div className="chat-foot"><span className="muted small">{hasKey ? getState().settings.aiModel : 'Hors ligne'}</span><button className="icon-btn accent-btn" disabled={busy || !text.trim()} onClick={() => send()}><Icon name="send" size={14} /></button></div>
+        <div className="chat-foot">
+          <span className="muted small">{hasKey ? getState().settings.aiModel : 'Hors ligne'}</span>
+          <span className="grow" />
+          {voiceSupported() && (
+            <button className={`icon-btn mic-btn ${voice !== 'off' && voice !== 'setup' ? 'live' : ''}`} title={voice === 'off' ? 'Parler à Lumi' : 'Arrêter'} onClick={startVoice} disabled={busy && voice === 'off'} style={{ '--lvl': level }}>
+              <Icon name={voice !== 'off' && voice !== 'setup' ? 'stop' : 'mic'} size={15} />
+            </button>
+          )}
+          <button className="icon-btn accent-btn" disabled={busy || !text.trim()} onClick={() => send()}><Icon name="send" size={14} /></button>
+        </div>
       </div>
     </div>
   );

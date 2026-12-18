@@ -1,7 +1,8 @@
 // Assistant « Lumi » : appelle Claude via le processus principal (clé chiffrée), avec outils sur les données locales.
 import { getState, alive, addItem, updateItem, trashItem, toggleTask, toggleHabit, eventsOnDay, tasksOf, habitsOf, habitDueOn, isOverdue, addTag } from './store.js';
 import { todayYmd, ymd, addDays, fmt, cap, parseYmd } from './dates.js';
-import { createFromText } from './actions.js';
+import { createFromText, createParsed } from './actions.js';
+import { parseQuick } from './quickadd.js';
 
 const desk = typeof window !== 'undefined' ? window.daylo : null;
 
@@ -24,8 +25,8 @@ export const TOOLS = [
   },
   {
     name: 'create_task',
-    description: 'Crée une tâche.',
-    input_schema: { type: 'object', properties: { title: { type: 'string' }, due: { type: 'string', description: 'AAAA-MM-JJ' }, time: { type: 'string', description: 'HH:MM' }, priority: { type: 'integer', minimum: 0, maximum: 3 }, tags: { type: 'array', items: { type: 'string' } }, note: { type: 'string' } }, required: ['title'] },
+    description: "Crée une tâche. Pour une liste (courses, bagages, étapes…), crée UNE tâche titrée (ex. « Liste de courses ») avec chaque élément dans subtasks.",
+    input_schema: { type: 'object', properties: { title: { type: 'string' }, due: { type: 'string', description: 'AAAA-MM-JJ' }, time: { type: 'string', description: 'HH:MM' }, priority: { type: 'integer', minimum: 0, maximum: 3 }, tags: { type: 'array', items: { type: 'string' } }, note: { type: 'string' }, subtasks: { type: 'array', items: { type: 'string' }, description: 'Éléments à cocher (sous-tâches)' } }, required: ['title'] },
   },
   {
     name: 'create_event',
@@ -96,7 +97,8 @@ export function runTool(name, input) {
     case 'create_task': {
       const tags = (input.tags || []).map((t) => addTag(t.replace(/^#/, '')).id);
       const it = addItem('task', { title: input.title, due: input.due || null, time: input.time || null, priority: input.priority || 0, tags, blocks: input.note ? mdToBlocks(input.note) : [] });
-      return { created: brief(it) };
+      const subs = (input.subtasks || []).filter(Boolean).map((t) => addItem('task', { title: String(t), parentId: it.id }).title);
+      return { created: { ...brief(it), subtasks: subs.length ? subs : undefined } };
     }
     case 'create_event': {
       const it = addItem('event', { title: input.title, start: input.start, end: input.end, location: input.location || '', allDay: !!input.all_day });
@@ -133,7 +135,12 @@ function systemPrompt() {
   return `Tu es Lumi, l'assistant de planification intégré à l'application Daylo (tâches, calendrier, notes, habitudes).
 Date et heure actuelles : ${cap(fmt.long(d))}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} (aujourd'hui = ${todayYmd()}).
 ${s.settings.name ? `L'utilisateur s'appelle ${s.settings.name}.` : ''}
-Réponds en français, de façon brève, chaleureuse et concrète. Utilise les outils pour lire et modifier les données de l'utilisateur plutôt que de deviner. Après une modification, résume en une phrase ce que tu as fait. Formatage léger : listes courtes, pas de longs paragraphes.`;
+Réponds en français, de façon brève, chaleureuse et concrète. Utilise les outils pour lire et modifier les données de l'utilisateur plutôt que de deviner. Après une modification, résume en une phrase ce que tu as fait. Formatage léger : listes courtes, pas de longs paragraphes.
+Quand l'utilisateur demande d'ajouter quelque chose :
+- un rendez-vous ou une activité à une date/heure → create_event (durée 1 h par défaut) ; une chose à faire avec une date mais sans heure précise → create_task avec due ;
+- une liste (courses, bagages, idées à acheter…) → create_task avec un titre clair et chaque élément dans subtasks ;
+- une routine (« tous les jours », « chaque lundi ») → create_habit.
+Résous les dates relatives (« dimanche », « demain », « dans 3 jours ») à partir de la date actuelle. Les demandes peuvent venir d'une dictée vocale : tolère les fautes de transcription et devine l'intention la plus plausible sans poser de question inutile. Tes réponses peuvent être lues à voix haute : fais court (une à trois phrases), sans tableaux.`;
 }
 
 /** Boucle d'outils manuelle. `history` = messages API (contenu complet conservé). */
@@ -161,34 +168,121 @@ export async function askClaude(history, onStep) {
   return messages;
 }
 
-/** Réponses locales sans IA (hors ligne / sans clé). */
+// ---------- Assistant hors ligne (sans clé API) ----------
+const norm = (t) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, "'").replace(/\s+/g, ' ').trim();
+const capFirst = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
+const ARTICLES = /^(?:(?:de l|l|d)['’]\s*|(?:du|de la|des|de|les|le|la|un|une|quelques)\s+)/i;
+
+function dayPlan(day, label) {
+  const s = getState();
+  const ev = eventsOnDay(s, day);
+  const tk = tasksOf(s).filter((x) => x.due === day && !x.done && !x.parentId);
+  const hb = habitsOf(s).filter((h) => habitDueOn(h, day));
+  if (!ev.length && !tk.length && !hb.length) return `**${label}** — rien de prévu. Journée libre ✨`;
+  const lines = [`**${label}** — ${ev.length} événement(s), ${tk.length} tâche(s), ${hb.length} habitude(s).`];
+  ev.forEach((e) => lines.push(`• ${e.allDay ? 'Journée' : e.start.slice(11, 16)} — ${e.title}`));
+  tk.forEach((x) => lines.push(`• ☐ ${x.time ? x.time + ' — ' : ''}${x.title}`));
+  hb.forEach((h) => lines.push(`• 🔁 ${h.title}${h.completions?.[day] ? ' ✓' : ''}`));
+  return lines.join('\n');
+}
+function dayLabel(day) {
+  const T = todayYmd();
+  if (day === T) return "Aujourd'hui";
+  if (day === ymd(addDays(new Date(), 1))) return 'Demain';
+  return cap(fmt.long(parseYmd(day)));
+}
+function whenText(it) {
+  const h = (x) => x.replace(':00', 'h').replace(':', 'h');
+  if (it.kind === 'event') return ` le ${fmt.long(parseYmd(it.start.slice(0, 10)))}${it.allDay ? '' : ' à ' + h(it.start.slice(11, 16))}`;
+  if (it.kind === 'task' && it.due) return ` pour le ${fmt.long(parseYmd(it.due))}${it.time ? ' à ' + h(it.time) : ''}`;
+  return '';
+}
+
+const CREATE = /^(?:est-ce que tu peux |tu peux |peux-tu |pourrais-tu |je voudrais que tu |j'aimerais que tu |stp |s'il te plait )?(?:rajoute|ajoute|ajouter|rajouter|cree|creer|mets|met|mettre|note|noter|planifie|planifier|programme|programmer|prevois|enregistre|inscris|fais|fait|faire|fais-moi|rappelle|rappelle-moi)\b/;
+
+/** Réponses locales sans IA (hors ligne / sans clé) : comprend les demandes courantes. */
 export function localAnswer(q) {
   const s = getState();
-  const t = q.toLowerCase();
-  const T = todayYmd();
-  const dayPlan = (day, label) => {
-    const ev = eventsOnDay(s, day);
-    const tk = tasksOf(s).filter((x) => x.due === day && !x.done && !x.parentId);
-    const hb = habitsOf(s).filter((h) => habitDueOn(h, day));
-    const lines = [`**${label}** — ${ev.length} événement(s), ${tk.length} tâche(s), ${hb.length} habitude(s).`];
-    ev.forEach((e) => lines.push(`• ${e.allDay ? 'Journée' : e.start.slice(11, 16)} — ${e.title}`));
-    tk.forEach((x) => lines.push(`• ☐ ${x.time ? x.time + ' — ' : ''}${x.title}`));
-    hb.forEach((h) => lines.push(`• 🔁 ${h.title}${h.completions?.[day] ? ' ✓' : ''}`));
-    return lines.join('\n');
-  };
-  if (/demain|tomorrow/.test(t)) return dayPlan(ymd(addDays(new Date(), 1)), 'Demain');
+  const raw = q.trim().replace(/[.!?]+$/, '');
+  const t = norm(raw);
+
+  // 1) Listes : « fais-moi une liste de courses avec du lait, des œufs et du pain »
+  const lm = raw.match(/liste\s+(de|des|d'|pour)?\s*([^,:]*?)\s*(?:avec|:|contenant|comprenant|qui contient|il faut|il me faut)\s+(.+)$/i)
+    || raw.match(/liste\s+(de|des|d'|pour)?\s*([^,:]*?)\s*,\s*(.+)$/i);
+  if (/\bliste\b/.test(t) && (CREATE.test(t) || /^(une |ma )?liste/.test(t))) {
+    const what = (lm?.[2] || raw.match(/liste\s+(?:de|des|d'|pour)?\s*(.+)$/i)?.[1] || 'courses').trim();
+    const pq = parseQuick(what);
+    const title = 'Liste ' + (lm?.[1] ? (lm[1] === "d'" ? "d'" : lm[1] + ' ') : 'de ') + (pq.title || what).replace(/^./, (c) => c.toLowerCase());
+    const items = lm ? lm[3].split(/\s*(?:,|;|\bet\b|\bpuis\b|\bainsi que\b|\baussi\b)\s*/i).map((x) => capFirst(x.replace(ARTICLES, '').trim())).filter((x) => x && x.length < 80) : [];
+    const parent = addItem('task', { title: capFirst(title.trim()), due: pq.due || null, plan: pq.plan || null });
+    items.forEach((x) => addItem('task', { title: x, parentId: parent.id }));
+    return items.length
+      ? `C'est fait ✓ J'ai créé « ${parent.title} » dans vos tâches avec ${items.length} élément(s) : ${items.join(', ')}.`
+      : `C'est fait ✓ J'ai créé « ${parent.title} » dans vos tâches. Dites-moi quoi y ajouter, par exemple « liste de courses avec du lait et du pain ».`;
+  }
+
+  // 2) Création : habitude, événement, tâche, note
+  if (CREATE.test(t) || /^(?:une |nouvelle |nouvel )?(habitude|rendez-vous|rdv|evenement|tache|note)\b/.test(t)) {
+    let rest = raw
+      .replace(/^(?:est-ce que tu peux|tu peux|peux-tu|pourrais-tu|je voudrais que tu|j['’]aimerais que tu|stp|s['’]il te pla[iî]t)\s+/i, '')
+      .replace(/^(?:rajoute|ajoute|ajouter|rajouter|crée|créer|cree|creer|mets|met|mettre|note|noter|planifie|planifier|programme|programmer|prévois|prevois|enregistre|inscris|fais|fait|faire)(?:[- ]?(?:moi|nous))?\s+/i, '')
+      .replace(/^rappelle[- ]?moi\s+(?:de\s+|d['’])?/i, '')
+      .replace(/^(?:dans (?:mon|le) (?:calendrier|agenda|planning)|à mon agenda|au calendrier)\s*,?\s*/i, '');
+    let kind = null;
+    const inCal = /\b(calendrier|agenda)\b/i.test(rest);
+    const km = rest.match(/^(?:une?\s+|un\s+|nouvelle\s+|nouvel\s+|nouveau\s+)?(habitude|rendez-vous|rdv|événement|evenement|évènement|tâche|tache|note|rappel)s?\s*(?::|,|qui (?:est|serait|consiste à)|de|d['’]|pour)?\s*/i);
+    if (km) {
+      const w = norm(km[1]);
+      kind = w === 'habitude' ? 'habit' : /rendez|rdv|evenement|evenement/.test(w) ? 'event' : w === 'note' ? 'note' : 'task';
+      rest = rest.slice(km[0].length);
+    }
+    rest = rest.replace(/\s+(?:dans (?:mon |le )?(?:calendrier|agenda|planning|mes tâches|mes taches))\b/i, '');
+    const p = parseQuick(rest);
+    if (kind) p.kind = kind;
+    else if (p.kind === 'task' && (p.time || (inCal && p.due))) p.kind = 'event';
+    if (p.kind === 'habit' && !p.repeat) p.repeat = { freq: 'daily', days: [0, 1, 2, 3, 4, 5, 6] };
+    if (p.kind === 'event' && !p.due) p.due = todayYmd();
+    p.title = capFirst((p.title || '').replace(/^(?:pour|le|la|les|de|d'|à|a|un|une)\s+/i, '').replace(/^(?:pour|le|la|les|de|d'|à|a|un|une)\s+/i, '').trim()) || 'Sans titre';
+    const it = createParsed(p);
+    const label = { event: 'l’événement', task: 'la tâche', habit: 'l’habitude', note: 'la note' }[it.kind];
+    const where = it.kind === 'event' ? ' dans votre calendrier' : it.kind === 'habit' ? ` (${repeatText(it.repeat)})` : it.kind === 'task' ? ' dans vos tâches' : '';
+    return `C'est fait ✓ J'ai ajouté ${label} « ${it.title} »${whenText(it)}${where}.`;
+  }
+
+  // 3) Terminer : « j'ai fini … », « coche … »
+  const dm = t.match(/^(?:j'ai (?:fini|termine|fait)|coche|marque comme (?:fait|termine)e?)\s+(?:la tache\s+|l'habitude\s+)?(.+)$/);
+  if (dm) {
+    const k = dm[1];
+    const it = alive(s).find((i) => (i.kind === 'task' && !i.done) || i.kind === 'habit' ? norm(i.title).includes(k) || k.includes(norm(i.title)) : false);
+    if (it) { if (it.kind === 'habit') { if (!it.completions?.[todayYmd()]) toggleHabit(it.id); } else toggleTask(it.id); return `Bravo ! « ${it.title} » est coché ✓`; }
+    return "Je n'ai pas trouvé cet élément dans vos tâches ou habitudes.";
+  }
+
+  // 4) Questions sur le planning
   if (/retard|overdue/.test(t)) {
     const o = tasksOf(s).filter(isOverdue);
-    return o.length ? `Vous avez ${o.length} tâche(s) en retard :\n` + o.map((x) => `• ${x.title} (prévue ${fmt.dayMonth(parseYmd(x.due))})`).join('\n') + '\n\nAstuce : sur la page Aujourd’hui, « Tout déplacer à aujourd’hui » les replanifie d’un clic.' : 'Aucune tâche en retard. Bravo ! 🎉';
+    return o.length ? `Vous avez ${o.length} tâche(s) en retard :\n` + o.map((x) => `• ${x.title} (prévue ${fmt.dayMonth(parseYmd(x.due))})`).join('\n') : 'Aucune tâche en retard. Bravo ! 🎉';
   }
-  if (/semaine|week/.test(t)) {
-    const out = [];
-    for (let i = 0; i < 7; i++) { const d = addDays(new Date(), i); const k = ymd(d); const n = eventsOnDay(s, k).length + tasksOf(s).filter((x) => x.due === k && !x.done).length; out.push(`• ${cap(fmt.weekdayLong(d))} ${d.getDate()} : ${n} élément(s)`); }
-    return '**Votre semaine**\n' + out.join('\n');
+  if (/semaine prochaine/.test(t) || (/semaine|week/.test(t) && !/\b(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\b/.test(t))) {
+    const off = /prochaine/.test(t) ? 7 : 0; const out = [];
+    for (let i = off; i < off + 7; i++) { const d = addDays(new Date(), i); const k = ymd(d); const n = eventsOnDay(s, k).length + tasksOf(s).filter((x) => x.due === k && !x.done && !x.parentId).length; out.push(`• ${cap(fmt.weekdayLong(d))} ${d.getDate()} : ${n ? n + ' élément(s)' : 'libre'}`); }
+    return `**${off ? 'La semaine prochaine' : 'Votre semaine'}**\n` + out.join('\n');
   }
-  if (/^(crée|cree|ajoute|ajouter|créer|rappelle|planifie|add|create)\b/.test(t)) {
-    const it = createFromText(q.replace(/^(crée|cree|ajoute|ajouter|créer|rappelle-moi de|rappelle-moi|planifie|add|create)\s+(une?\s+)?(tâche|tache|événement|evenement|note|habitude)?\s*/i, ''));
-    return `C'est fait : ${it.kind === 'event' ? 'événement' : it.kind === 'note' ? 'note' : it.kind === 'habit' ? 'habitude' : 'tâche'} « ${it.title} » créé${it.kind === 'task' || it.kind === 'event' ? '' : 'e'}.`;
+  if (/habitude/.test(t)) {
+    const hb = habitsOf(s);
+    return hb.length ? `Vous suivez ${hb.length} habitude(s) :\n` + hb.map((h) => `• ${h.title}${h.completions?.[todayYmd()] ? ' ✓' : ''}`).join('\n') : "Vous n'avez pas encore d'habitude. Dites par exemple « ajoute une habitude faire 100 pompes tous les jours ».";
   }
-  return dayPlan(T, "Aujourd'hui") + "\n\n_Mode hors ligne : ajoutez une clé API Anthropic dans Réglages ▸ Assistant pour des réponses intelligentes (planification, résumés, création en langage libre)._";
+  const pq = parseQuick(raw);
+  if (pq.due && !pq.plan) return dayPlan(pq.due, dayLabel(pq.due));
+  const hint = "\n\n_Mode hors ligne : je comprends les demandes simples (« ajoute… », « liste de courses avec… », « qu'est-ce que je dois faire dimanche ? »). Ajoutez une clé API Anthropic dans Réglages ▸ Assistant pour une IA complète._";
+  if (/aujourd|programme|planning|agenda|prevu|faire|quoi|journee/.test(t)) return dayPlan(todayYmd(), "Aujourd'hui");
+  return dayPlan(todayYmd(), "Aujourd'hui") + hint;
+}
+
+function repeatText(r) {
+  const d = r?.days || [];
+  if (d.length === 7) return 'tous les jours';
+  if (d.length === 5 && !d.includes(0) && !d.includes(6)) return 'en semaine';
+  const N = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+  return 'chaque ' + d.map((x) => N[x]).join(', ');
 }

@@ -1,7 +1,7 @@
 {
   "name": "daylo",
   "productName": "Daylo",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Daylo — votre journée, joliment connectée. Tâches, notes, calendrier et habitudes.",
   "main": "electron/main.cjs",
   "author": "Daylo",
@@ -11,8 +11,8 @@
     "dev": "vite",
     "build": "vite build",
     "start": "vite build && electron .",
-    "dist:win": "vite build && electron-builder --win --x64 && node build/make-installer.cjs",
-    "dist:win-portable": "vite build && electron-builder --win portable --x64"
+    "dist:win": "node build/ensure-win-deps.cjs && vite build && electron-builder --win --x64 && node build/make-installer.cjs",
+    "dist:win-portable": "node build/ensure-win-deps.cjs && vite build && electron-builder --win portable --x64"
   },
   "build": {
     "appId": "app.daylo.desktop",
@@ -36,7 +36,13 @@
         }
       ],
       "icon": "build/icon.ico",
-      "signAndEditExecutable": false
+      "signAndEditExecutable": false,
+      "files": [
+        "!node_modules/sherpa-onnx-linux-*/**",
+        "!node_modules/sherpa-onnx-darwin-*/**",
+        "!node_modules/sherpa-onnx-win-ia32/**",
+        "!node_modules/sherpa-onnx-win-arm64/**"
+      ]
     },
     "nsis": {
       "oneClick": false,
@@ -49,13 +55,19 @@
     "portable": {
       "artifactName": "Daylo-Portable-${version}.${ext}"
     },
-    "afterPack": "build/afterPack.cjs"
+    "afterPack": "build/afterPack.cjs",
+    "asarUnpack": [
+      "node_modules/sherpa-onnx-*/**"
+    ]
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0",
     "@fontsource-variable/inter": "^5.3.2",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "sherpa-onnx-node": "2.0.4",
+    "tar-stream": "^3.3.0",
+    "unbzip2-stream": "^1.4.3"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.7.0",
@@ -64,5 +76,8 @@
     "png2icons": "^2.0.1",
     "resedit": "^2.0.3",
     "vite": "^6.4.6"
+  },
+  "optionalDependencies": {
+    "sherpa-onnx-win-x64": "2.0.4"
   }
 }

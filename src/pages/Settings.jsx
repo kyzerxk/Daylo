@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useStore, setSettings, exportJSON, exportCSV, importJSON, loadSample, removeSample, resetAll, getState } from '../store.js';
 import { Icon, Tile, Segmented, toast } from '../ui.jsx';
+import { frenchVoices, speak } from '../voice.js';
 
 const desk = typeof window !== 'undefined' ? window.daylo : null;
 const ACCENTS = ['#e5484d', '#f76b15', '#f5a524', '#46a758', '#12a594', '#0090ff', '#6e56cf', '#d6409f', '#1c1c1e'];
@@ -15,6 +16,37 @@ function Toggle({ value, onChange }) { return <button className={`toggle ${value
 async function save(content, name, mime) {
   if (desk?.exportData) { const p = await desk.exportData(content, name); if (p) toast('Exporté : ' + p); return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([content], { type: mime })); a.download = name; a.click();
+}
+
+function VoiceSettings({ s }) {
+  const [st, setSt] = useState(null);
+  const [voices, setVoices] = useState(frenchVoices());
+  const refresh = () => desk.stt.status(s.voiceModel || 'small').then(setSt);
+  useEffect(() => {
+    refresh();
+    const off = desk.stt.onProgress(setSt);
+    const t = setTimeout(() => setVoices(frenchVoices()), 500);
+    return () => { off(); clearTimeout(t); };
+  }, [s.voiceModel]);
+  const model = s.voiceModel || 'small';
+  const dl = st?.downloading;
+  return <>
+    <div className="set-sub">Voix</div>
+    <Row label="Reconnaissance vocale" hint={dl ? `Téléchargement… ${Math.round(dl.received / 1048576)} / ${Math.round(dl.total / 1048576)} Mo` : st?.installed ? '✓ Installée sur ce PC — fonctionne sans Internet' : 'Le modèle se télécharge une seule fois'}>
+      <Segmented value={model} onChange={(v) => setSettings({ voiceModel: v })} options={[{ value: 'small', label: 'Précise (375 Mo)' }, { value: 'base', label: 'Rapide (160 Mo)' }]} />
+      {st && !st.installed && !dl && <button className="btn" onClick={async () => { const r = await desk.stt.install(model); if (!r.ok) toast(r.error); refresh(); }}>Télécharger</button>}
+      {st?.installed && <button className="btn ghost danger" onClick={async () => { await desk.stt.remove(model); refresh(); }}>Supprimer</button>}
+    </Row>
+    <Row label="Lire les réponses à voix haute"><Toggle value={s.voiceReplies !== false} onChange={(v) => setSettings({ voiceReplies: v })} /></Row>
+    <Row label="Conversation continue" hint="Après sa réponse, Lumi vous écoute à nouveau"><Toggle value={s.voiceContinuous !== false} onChange={(v) => setSettings({ voiceContinuous: v })} /></Row>
+    <Row label="Voix de Lumi" hint={voices.length ? 'Voix françaises installées sur Windows' : 'Aucune voix française trouvée : ajoutez-en dans Paramètres Windows ▸ Heure et langue ▸ Voix'}>
+      <select className="select" value={s.voiceName || ''} onChange={(e) => setSettings({ voiceName: e.target.value })}>
+        <option value="">Automatique</option>
+        {voices.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}
+      </select>
+      <button className="btn" onClick={() => speak('Bonjour, je suis Lumi. Que puis-je faire pour vous ?')}><Icon name="speaker" size={13} /> Tester</button>
+    </Row>
+  </>;
 }
 
 export default function Settings() {
@@ -92,6 +124,7 @@ export default function Settings() {
                   <option value="claude-haiku-5-5">Claude Haiku 5.5 (économique)</option>
                 </select>
               </Row>
+              <VoiceSettings s={s} />
             </> : <div className="muted">L'assistant IA est disponible dans l'application Windows.</div>}
           </>}
           {sec === 'data' && <>

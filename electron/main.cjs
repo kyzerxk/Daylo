@@ -1,5 +1,6 @@
 // Daylo — processus principal Electron (Windows)
-const { app, BrowserWindow, ipcMain, Tray, Menu, globalShortcut, nativeImage, shell, dialog, safeStorage, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, globalShortcut, nativeImage, shell, dialog, safeStorage, Notification, session, systemPreferences } = require('electron');
+const stt = require('./stt.cjs');
 const path = require('path');
 const fs = require('fs');
 
@@ -184,6 +185,22 @@ ipcMain.handle('ai:send', async (_e, { model, system, messages, tools }) => {
   }
 });
 
+// ---------- Voix (reconnaissance locale) ----------
+ipcMain.handle('stt:status', (_e, model) => stt.status(model || 'small'));
+ipcMain.handle('stt:install', async (e, model) => {
+  try { return { ok: true, status: await stt.install(model, (st) => { if (!e.sender.isDestroyed()) e.sender.send('stt:progress', st); }) }; }
+  catch (err) { return { ok: false, error: String(err?.message || err) }; }
+});
+ipcMain.handle('stt:remove', (_e, model) => stt.remove(model));
+ipcMain.handle('stt:transcribe', (_e, { model, samples }) => {
+  try { return { text: stt.transcribe(model, samples instanceof Float32Array ? samples : new Float32Array(samples)) }; }
+  catch (err) { return { error: String(err?.message || err) }; }
+});
+ipcMain.handle('stt:micAccess', async () => {
+  if (process.platform === 'darwin') return systemPreferences.askForMediaAccess('microphone');
+  return true;
+});
+
 // ---------- Cycle de vie ----------
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -193,6 +210,10 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     loadPrefs();
     Menu.setApplicationMenu(null);
+    // Micro autorisé pour la dictée vocale (uniquement pour notre propre page)
+    const own = (wc) => !!wc && (wc.getURL().startsWith('file://') || (isDev && wc.getURL().startsWith(process.env.VITE_DEV_SERVER_URL)));
+    session.defaultSession.setPermissionRequestHandler((wc, perm, cb, details) => cb(own(wc) && (perm !== 'media' || !(details?.mediaTypes || []).includes('video'))));
+    session.defaultSession.setPermissionCheckHandler((wc) => own(wc));
     createWindow();
     createTray();
     registerHotkey();
