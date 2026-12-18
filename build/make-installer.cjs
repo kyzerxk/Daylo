@@ -7,7 +7,12 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const { version } = require('../package.json');
-const nsisDir = path.join(os.homedir(), '.cache', 'electron-builder', 'nsis');
+const cacheDir =
+  process.env.ELECTRON_BUILDER_CACHE ||
+  (process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA || os.homedir(), 'electron-builder', 'Cache')
+  : process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Caches', 'electron-builder')
+  : path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'electron-builder'));
+const nsisDir = path.join(cacheDir, 'nsis');
 const nsis = fs.readdirSync(nsisDir).find((d) => /^nsis-\d/.test(d));
 if (!nsis) throw new Error('NSIS introuvable : lancez d’abord « npm run dist:win ».');
 const base = path.join(nsisDir, nsis);
